@@ -52,7 +52,7 @@ internal static class Program
             (args.Length == 4 && args[0] == "--ask") ||
             (args.Length == 2 && args[0] is "--serve" or "--validate-bundle") ||
             (args.Length == 4 && args[0] == "--serve" && args[2] == "--config") ||
-            (args.Length == 6 && args[0] == "--build-knowledge");
+            (args.Length == 7 && args[0] == "--build-knowledge");
 
         if (!validArguments)
         {
@@ -71,10 +71,12 @@ internal static class Program
 
             if (args[0] == "--build-knowledge")
             {
-                var bundle = BuildKnowledgeBundle(args[1], args[2], args[3], args[4]);
-                WriteJson(bundle, args[5]);
+                var bundle = BuildKnowledgeBundle(args[1], args[2], args[3], args[4], args[5]);
+                WriteJson(bundle, args[6]);
                 Console.WriteLine($"Built Sparky knowledge bundle {bundle.Manifest.BundleVersion} with {bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, and {bundle.SkippedRobotCount} skipped robots.");
-                Console.WriteLine($"Bundle: {Path.GetFullPath(args[5])}");
+                Console.WriteLine($"OPWiki passages: {bundle.KnowledgePassages.Count(passage => passage.Authority == "opwiki")}; languages: {string.Join(", ", bundle.KnowledgePassages.Where(passage => passage.Authority == "opwiki").Select(passage => passage.LanguageId).Distinct().Order())}");
+                Console.WriteLine($"OPWiki articles: {bundle.Manifest.KnowledgeAttributions?.Count ?? 0}; licenses: {string.Join(", ", bundle.Manifest.KnowledgeLicenseNotices?.Select(notice => notice.LicenseId) ?? [])}");
+                Console.WriteLine($"Bundle: {Path.GetFullPath(args[6])}");
                 return 0;
             }
 
@@ -215,7 +217,7 @@ internal static class Program
         Console.WriteLine("   or: Perpetuum.ItemStatsExporter --answer <input.json> <question>");
         Console.WriteLine("   or: Perpetuum.ItemStatsExporter --ask <input.json> <model-id> <question>");
         Console.WriteLine("   or: Perpetuum.ItemStatsExporter --serve <input.json> [--config <settings.json>]");
-        Console.WriteLine("   or: Perpetuum.ItemStatsExporter --build-knowledge <game-root> <custom-dictionary-dir> <source-root> <lore-root> <bundle-path>");
+        Console.WriteLine("   or: Perpetuum.ItemStatsExporter --build-knowledge <game-root> <custom-dictionary-dir> <source-root> <lore-root> <opwiki-root> <bundle-path>");
         Console.WriteLine("   or: Perpetuum.ItemStatsExporter --validate-bundle <bundle-path>");
         Console.WriteLine("Runs offline and does not start the game server.");
         Console.WriteLine("--ask sends only the matched item's verified stats, ammo, recipe, and full-material facts to LM Studio.");
@@ -795,7 +797,8 @@ internal static class Program
         string gameRoot,
         string dictionaryDirectory,
         string sourceRoot,
-        string loreRoot)
+        string loreRoot,
+        string opWikiRoot)
     {
         string resolvedSourceRoot = Path.GetFullPath(sourceRoot);
         if (!Directory.Exists(resolvedSourceRoot))
@@ -806,7 +809,20 @@ internal static class Program
         var dictionaryCatalog = SparkyDictionaryCatalog.Load(dictionaryDirectory);
         string sourceRevision = ReadRepositoryRevision(resolvedSourceRoot);
         var sourceCatalog = SparkyKnowledgeSourceCatalog.Load(resolvedSourceRoot);
-        var knowledgeIndex = SparkyKnowledgeIndexBuilder.Build(resolvedSourceRoot, loreRoot, sourceCatalog);
+        var knowledgeIndex = SparkyKnowledgeIndexBuilder.Build(
+            resolvedSourceRoot,
+            loreRoot,
+            sourceCatalog,
+            opWikiRoot,
+            dictionaryCatalog.Languages.Select(language => language.LanguageId).ToHashSet());
+        foreach (SparkyKnowledgeSourceDiagnostic diagnostic in knowledgeIndex.SourceDiagnostics)
+        {
+            string omitted = diagnostic.OmittedBlockCounts.Count == 0
+                ? "none"
+                : string.Join(", ", diagnostic.OmittedBlockCounts.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                    .Select(entry => $"{entry.Key}={entry.Value}"));
+            Console.WriteLine($"Sparky source {diagnostic.SourceId} (language {diagnostic.LanguageId?.ToString(CultureInfo.InvariantCulture) ?? "neutral"}): {diagnostic.PassageCount} passages, {diagnostic.NormalizedCharacterCount} normalized characters, omitted blocks: {omitted}.");
+        }
         SparkyEntityResolutionRules entityResolutionRules = SparkyEntityResolutionRules.Load(resolvedSourceRoot);
         string entityResolutionRulesPath = SparkyKnowledgeSourceCatalog.ResolveRepositoryFile(
             resolvedSourceRoot,
@@ -848,7 +864,9 @@ internal static class Program
             gameContentRevision,
             builtAtUtc,
             dictionaryHashes,
-            sourceHashes);
+            sourceHashes,
+            knowledgeIndex.KnowledgeAttributions,
+            knowledgeIndex.KnowledgeLicenseNotices);
 
         var bundle = new SparkyKnowledgeBundle(
             SparkyKnowledgeBundle.CurrentSchemaVersion,
@@ -929,6 +947,18 @@ internal static class Program
         catch (JsonException exception)
         {
             throw new InvalidDataException("The Sparky knowledge bundle is malformed or missing required tier metadata fields.", exception);
+        }
+
+        if (bundle.SchemaVersion < SparkyKnowledgeBundle.CurrentSchemaVersion && bundle.KnowledgePassages is not null)
+        {
+            bundle = bundle with
+            {
+                KnowledgePassages = bundle.KnowledgePassages
+                    .Select(passage => passage is null
+                        ? null!
+                        : passage with { LanguageId = null, Authority = "curated" })
+                    .ToArray()
+            };
         }
 
         SparkyKnowledgeBundleValidator.Validate(bundle);

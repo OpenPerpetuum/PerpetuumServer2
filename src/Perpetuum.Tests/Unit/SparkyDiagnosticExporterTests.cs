@@ -33,6 +33,7 @@ public sealed class SparkyDiagnosticExporterTests
         Assert.DoesNotContain("characterId", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("reasoning", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("secret-token", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("selected passage", json, StringComparison.Ordinal);
         using var document = JsonDocument.Parse(json);
         Assert.Equal(1, document.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("MechanicsLore", document.RootElement.GetProperty("events")[0].GetProperty("parsedIntent").GetString());
@@ -56,6 +57,10 @@ public sealed class SparkyDiagnosticExporterTests
         Assert.Equal("secret value", firstEvent.GetProperty("comparisonDiagnostics").GetProperty("facts")[0].GetProperty("values")[0].GetString());
         Assert.Equal("seasons", firstEvent.GetProperty("liveKnowledgeProvider").GetString());
         Assert.Equal("fresh", firstEvent.GetProperty("liveKnowledgeFreshness").GetString());
+        Assert.Equal("opwiki-faq-l4", firstEvent.GetProperty("selectedEvidence")[0].GetProperty("sourceId").GetString());
+        Assert.Equal(4, firstEvent.GetProperty("selectedEvidence")[0].GetProperty("languageId").GetInt32());
+        Assert.Equal("opwiki", firstEvent.GetProperty("selectedEvidence")[0].GetProperty("authority").GetString());
+        Assert.Equal("Nia is described in the selected passage.", firstEvent.GetProperty("selectedEvidence")[0].GetProperty("text").GetString());
         Assert.Equal(2, firstEvent.GetProperty("contextMessageCount").GetInt32());
         Assert.Equal(8, firstEvent.GetProperty("conversationHistoryTurns").GetInt32());
         Assert.Equal(4000, firstEvent.GetProperty("conversationHistoryCharacters").GetInt32());
@@ -106,7 +111,9 @@ public sealed class SparkyDiagnosticExporterTests
             LiveKnowledgeSchemaVersion: 1,
             LiveKnowledgeHash: new string('a', 64),
             LiveKnowledgeCaptureAgeMinutes: 0.2,
-            LiveKnowledgeFreshness: "fresh");
+            LiveKnowledgeFreshness: "fresh",
+            SelectedEvidence: [new SparkySelectedKnowledgeEvidence(
+                "opwiki-faq-l4", 4, "opwiki", "Nia is described in the selected passage.")]);
         return new SparkyTraceTimeline(requestId, SparkyApiProfile.Dev, [traceEvent]);
     }
 }

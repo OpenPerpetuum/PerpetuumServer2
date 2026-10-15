@@ -1,4 +1,4 @@
-<!-- refreshed: 2026-05-11 -->
+<!-- refreshed: 2026-10-15 -->
 # Architecture
 
 **Analysis Date:** 2026-05-11

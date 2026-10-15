@@ -65,7 +65,9 @@ public sealed class SparkyTraceStoreTests
             Question = "private question text",
             Answer = "private answer text",
             SearchQuery = "derived private search text",
-            EntityCandidates = ["private entity name"]
+            EntityCandidates = ["private entity name"],
+            SelectedEvidence = [new SparkySelectedKnowledgeEvidence(
+                "opwiki-faq-l2", 2, "opwiki", "Private captured evidence text.")]
         };
         await store.AppendBatchAsync([contentEvent], SparkyApiProfile.Dev, captureContent: false, cancellationToken);
 
@@ -74,6 +76,7 @@ public sealed class SparkyTraceStoreTests
         Assert.Null(noCapture.Events[0].Answer);
         Assert.Null(noCapture.Events[0].SearchQuery);
         Assert.Null(noCapture.Events[0].EntityCandidates);
+        Assert.Null(noCapture.Events[0].SelectedEvidence);
 
         var capturedEvent = contentEvent with
         {
@@ -86,6 +89,7 @@ public sealed class SparkyTraceStoreTests
         Assert.Equal(
             "private answer text\nwith a second line",
             capturedTimeline!.Events.Single(item => item.EventId == capturedEvent.EventId).Answer);
+        Assert.Equal("Private captured evidence text.", capturedTimeline.Events.Single(item => item.EventId == capturedEvent.EventId).SelectedEvidence![0].Text);
 
         var removed = await store.ApplyRetentionAsync(
             contentRetention: TimeSpan.FromDays(30),
@@ -101,6 +105,7 @@ public sealed class SparkyTraceStoreTests
         {
             Assert.Null(item.Question);
             Assert.Null(item.Answer);
+            Assert.Null(item.SelectedEvidence);
         });
     }
 
@@ -286,6 +291,7 @@ public sealed class SparkyTraceStoreTests
         Assert.Equal("answered", trace.Outcome);
         Assert.Null(trace.ContextMessageCount);
         Assert.Null(trace.ComparisonDiagnostics);
+        Assert.Null(trace.SelectedEvidence);
     }
 
     [Fact]

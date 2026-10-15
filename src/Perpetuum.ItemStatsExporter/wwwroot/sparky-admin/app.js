@@ -233,6 +233,11 @@
         ].filter(Boolean).join(' · '));
         appendText(card, 'Comparison route', [event.comparisonSubjectCount == null ? null : `${event.comparisonSubjectCount} subjects`, event.comparisonAttributeCategory, event.comparisonResultCategory].filter(Boolean).join(' · '));
         appendText(card, 'Selected sources', event.selectedSourceIds?.join(', '));
+        if (event.selectedEvidence?.length) {
+          appendText(card, 'Selected passage evidence', event.selectedEvidence.map(item =>
+            `[${item.sourceId} · language ${item.languageId ?? 'neutral'} · ${item.authority}]\n${item.text}`
+          ).join('\n\n'));
+        }
         const liveKnowledge = [
           event.liveKnowledgeProvider,
           event.liveKnowledgeSchemaVersion ? `schema ${event.liveKnowledgeSchemaVersion}` : null,

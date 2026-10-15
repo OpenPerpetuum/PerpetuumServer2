@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "sources": [
     {
       "id": "weapon-range-and-damage",
@@ -100,6 +100,51 @@
       "contentRoot": "lore",
       "contentPath": "Theseus Files.txt",
       "sourcePaths": []
+    },
+    {
+      "id": "opwiki-faq",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/faq.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/faq.md",
+        "3": "content/pt/features/faq.md",
+        "4": "content/ru/features/faq.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-lore",
+      "category": "lore",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/lore.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/lore.md",
+        "3": "content/pt/features/lore.md",
+        "4": "content/ru/features/lore.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-combat",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/combat.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/combat.md",
+        "3": "content/pt/features/combat.md",
+        "4": "content/ru/features/combat.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
     }
   ]
 }

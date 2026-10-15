@@ -57,7 +57,8 @@ internal sealed record SparkyDiagnosticEvent(
     int? LiveKnowledgeSchemaVersion = null,
     string? LiveKnowledgeHash = null,
     double? LiveKnowledgeCaptureAgeMinutes = null,
-    string? LiveKnowledgeFreshness = null);
+    string? LiveKnowledgeFreshness = null,
+    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null);
 
 internal static class SparkyDiagnosticExporter
 {
@@ -123,7 +124,8 @@ internal static class SparkyDiagnosticExporter
             traceEvent.LiveKnowledgeSchemaVersion,
             traceEvent.LiveKnowledgeHash,
             traceEvent.LiveKnowledgeCaptureAgeMinutes,
-            traceEvent.LiveKnowledgeFreshness)).ToArray();
+            traceEvent.LiveKnowledgeFreshness,
+            includeContent ? traceEvent.SelectedEvidence : null)).ToArray();
         var document = new SparkyDiagnosticExport(
             timeline.RequestId,
             timeline.Environment,

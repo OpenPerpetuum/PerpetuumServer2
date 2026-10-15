@@ -23,7 +23,8 @@ internal sealed record SparkyAnswerResult(
     int? ComparisonSubjectCount = null,
     string? ComparisonAttributeCategory = null,
     string? ComparisonResultCategory = null,
-    SparkyComparisonDiagnostics? ComparisonDiagnostics = null);
+    SparkyComparisonDiagnostics? ComparisonDiagnostics = null,
+    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null);
 
 internal sealed record SparkyEntityCoverage(
     IReadOnlyList<string> Present,
@@ -635,7 +636,8 @@ internal sealed class SparkyAnswerRouter
             sourceCategories: retrieval.SourceCategories,
             maxPassages: retrieval.MaxPassages,
             maxCharacters: retrieval.MaxCharacters,
-            liveKnowledge: liveKnowledge);
+            liveKnowledge: liveKnowledge,
+            languageId: languageId);
         string[] selectedSourceIds = passages
             .Select(passage => passage.SourceId)
             .Distinct(StringComparer.Ordinal)
@@ -655,7 +657,7 @@ internal sealed class SparkyAnswerRouter
                 itemLookupMissed ? SparkyResponseTemplateKey.MissingTerm : SparkyResponseTemplateKey.UnsupportedEvidence,
                 item?.ContextDisplayName,
                 cancellationToken).ConfigureAwait(false);
-            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds);
+            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds, passages);
         }
 
         var entityCoverage = GetEntityCoverage(
@@ -679,7 +681,7 @@ internal sealed class SparkyAnswerRouter
                 SparkyResponseTemplateKey.UnsupportedEvidence,
                 item?.ContextDisplayName,
                 cancellationToken).ConfigureAwait(false);
-            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds);
+            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds, passages);
         }
 
         if ((NumericQuestionPattern.IsMatch(question) || NumericQuestionPattern.IsMatch(searchQuery)) &&
@@ -698,7 +700,7 @@ internal sealed class SparkyAnswerRouter
                 SparkyResponseTemplateKey.UnsupportedEvidence,
                 item?.ContextDisplayName,
                 cancellationToken).ConfigureAwait(false);
-            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds);
+            return WithKnowledgeDiagnostics(clarification, searchQuery, selectedSourceIds, passages);
         }
 
         object evidence = item is null
@@ -732,7 +734,8 @@ internal sealed class SparkyAnswerRouter
             groundedAnswer.LanguageId,
             EnglishSearchQuery: searchQuery,
             SelectedSourceIds: selectedSourceIds,
-            FinishStatus: groundedAnswer.FinishStatus);
+            FinishStatus: groundedAnswer.FinishStatus,
+            SelectedEvidence: CreateSelectedEvidence(passages));
     }
 
     private static SparkyEntityCoverage GetEntityCoverage(
@@ -789,21 +792,47 @@ internal sealed class SparkyAnswerRouter
         return false;
     }
 
-    private static SparkyAnswerResult WithKnowledgeDiagnostics(
+    private SparkyAnswerResult WithKnowledgeDiagnostics(
         SparkyAnswerResult answer,
         string englishSearchQuery,
-        IReadOnlyList<string> selectedSourceIds)
+        IReadOnlyList<string> selectedSourceIds,
+        IReadOnlyList<SparkyKnowledgePassage>? passages = null)
     {
         return answer with
         {
             EnglishSearchQuery = englishSearchQuery,
-            SelectedSourceIds = selectedSourceIds
+            SelectedSourceIds = selectedSourceIds,
+            SelectedEvidence = passages is null ? answer.SelectedEvidence : CreateSelectedEvidence(passages)
         };
+    }
+
+    private IReadOnlyList<SparkySelectedKnowledgeEvidence> CreateSelectedEvidence(IReadOnlyList<SparkyKnowledgePassage> passages)
+    {
+        var evidence = new List<SparkySelectedKnowledgeEvidence>();
+        int usedCharacters = 0;
+        foreach (SparkyKnowledgePassage passage in passages.Take(Math.Clamp(retrieval.MaxPassages, 1, 8)))
+        {
+            if (usedCharacters + passage.Text.Length > Math.Clamp(retrieval.MaxCharacters, 1, 8000))
+            {
+                continue;
+            }
+
+            evidence.Add(new SparkySelectedKnowledgeEvidence(
+                passage.SourceId,
+                passage.LanguageId,
+                passage.Authority ?? "curated",
+                passage.Text));
+            usedCharacters += passage.Text.Length;
+        }
+
+        return evidence;
     }
 
     private static object ToModelPassage(SparkyKnowledgePassage passage) => new
     {
         category = passage.SourceCategory,
+        languageId = passage.LanguageId,
+        authority = passage.Authority ?? "curated",
         text = passage.Text
     };
 

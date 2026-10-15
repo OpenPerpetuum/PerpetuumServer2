@@ -6,7 +6,7 @@ It uses the server's entity factory and property classes to construct and initia
 
 The versioned knowledge bundle can include any of the game's dictionaries found in a numeric `customDictionary/<language-id>.json` file. Language IDs and display names come from `CustomDictionary.LanguageNames`; `0.json` is mandatory and defines the canonical public translation-key inventory. Missing translated names are kept as missing and incomplete recipes are not exposed as complete recipes.
 
-Versioned bundles also include deterministic tier-aware entity matching. The reviewed alias catalog is `tools/sparky-entity-resolution-rules.json`: it maps exact `tiertype`/`tierlevel` pairs separately for items and robots, with aliases grouped by dictionary language ID. Language `0` is shared English. Edit this file to adjust accepted wording; the offline build validates the catalog and hashes it into bundle provenance. Once the schema 4 runtime is installed, alias-only edits need a bundle refresh and activation, not another executable deployment.
+Versioned bundles also include deterministic tier-aware entity matching. The reviewed alias catalog is `tools/sparky-entity-resolution-rules.json`: it maps exact `tiertype`/`tierlevel` pairs separately for items and robots, with aliases grouped by dictionary language ID. Language `0` is shared English. Edit this file to adjust accepted wording; the offline build validates the catalog and hashes it into bundle provenance. Once the schema 5 runtime is installed, alias-only edits need a bundle refresh and activation, not another executable deployment.
 
 ## Run
 
@@ -18,22 +18,25 @@ dotnet run --project src/Perpetuum.ItemStatsExporter -c Release -- <GameRoot> <p
 
 `<GameRoot>` must contain the normal `perpetuum.ini` with a connection string targeting a local database copy. The single-export command accepts the English `customDictionary/0.json`; it writes the resulting JSON to `<output.json>`.
 
-To build and validate the versioned multilingual bundle on the Main development machine, pass the game data root, the directory containing the dictionary files, the repository root, the approved lore directory, and the output path:
+To build and validate the versioned multilingual bundle on the Main development machine, pass the game data root, the directory containing the dictionary files, the repository root, the approved lore directory, the local OPWiki checkout, and the output path:
 
 ```powershell
 $gameRoot = 'G:\PerpetuumServer\data'
 $dictionaryDirectory = 'E:\MyStuff\Projects\OPDB\Patches\Live_36\Server\data\customDictionary'
 $sourceRoot = 'E:\MyStuff\Projects\PerpetuumServer2'
 $loreRoot = 'E:\Perpetuum-lore'
+$opWikiRoot = 'E:\MyStuff\Projects\OPWiki'
 $bundlePath = 'E:\MyStuff\Projects\PerpetuumServer2\sparky-knowledge.bundle.json'
 
-dotnet run --project src/Perpetuum.ItemStatsExporter -c Release -- --build-knowledge $gameRoot $dictionaryDirectory $sourceRoot $loreRoot $bundlePath
+dotnet run --project src/Perpetuum.ItemStatsExporter -c Release -- --build-knowledge $gameRoot $dictionaryDirectory $sourceRoot $loreRoot $opWikiRoot $bundlePath
 dotnet run --project src/Perpetuum.ItemStatsExporter -c Release -- --validate-bundle $bundlePath
 ```
 
 The builder reads the local database copy through the offline content initializer, exports the same server-calculated item and recipe values, and adds one localized answer view for each dictionary included in the directory. The manifest records a derived game-content fingerprint, repository revision, UTC build time, and dictionary hashes. No credentials or player/account rows are included. This command does not connect to the live VDI.
 
-Mechanics and lore passages come only from `tools/sparky-knowledge-sources.json`. The two mechanics summaries under `docs/sparky/knowledge/` are hashed together with their supporting gameplay source files. Eleven named lore text files under `E:\Perpetuum-lore` are explicitly allowlisted; the builder does not enumerate that directory. Each lore revision is hashed from its text, and only source IDs and passage hashes enter the bundle manifest. The absolute lore directory and source file paths are not included in the bundle or model prompt. The lexical index has fixed source, passage, text-size, and retrieval limits; questions without relevant evidence receive a localized clarification instead of guessed lore.
+Mechanics and lore passages come only from `tools/sparky-knowledge-sources.json`. The two mechanics summaries under `docs/sparky/knowledge/` are hashed together with their supporting gameplay source files. Eleven named lore text files under `E:\Perpetuum-lore` are explicitly allowlisted; the builder does not enumerate that directory. Three OPWiki feature pages are also allowlisted: FAQ, Lore, and Combat. Their English pages and explicit German (2), Portuguese (3), and Russian (4) paths are read from the local checkout; a missing optional translation falls back to that page's English text. The builder does not crawl links, generated catalogs, or other wiki pages. It normalizes Markdown and reports omitted code, diagram, comment, and unsupported blocks. OPWiki is marked as explanatory secondary evidence; server-derived structured item, recipe, robot, and live facts remain authoritative for exact values. Bundle attribution records the relative article path, language, source hash/revision, contributor attribution, and Apache-2.0 notice. Absolute checkout paths are not included in the bundle or model prompt. The lexical index has fixed source, passage, text-size, and retrieval limits; questions without relevant evidence receive a localized clarification instead of guessed lore.
+
+The refreshed schema-5 bundle includes locale-tagged passages. Retrieval ranks the caller's matching dictionary language first, then language-neutral curated passages, then English wiki passages. English evidence may supplement sparse translated coverage but cannot displace higher-ranked passages when the result budget is full. Other localized variants are excluded. The model receives selected evidence with its language and authority marker; complete selected passage text enters traces only when the profile's content-capture setting is enabled and an operator requests an include-content export.
 
 The offline initializer registers only the content/entity modules and their readers. It does not call `PerpetuumBootstrapper.Init()`, execute `initServer` or `PersonalConfig`, start auto-activated server processes, or open game/relay listeners. Export code reads entity defaults, definition configs, extensions, aggregate values, module-property mappings, robot-template relations, and aggregate-field metadata. It does not query account or character tables.
 

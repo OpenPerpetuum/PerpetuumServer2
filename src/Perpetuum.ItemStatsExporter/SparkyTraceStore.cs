@@ -68,7 +68,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     ContextTurns = null,
                     ContextSummary = null,
                     PendingClarification = null,
-                    ComparisonDiagnostics = null
+                    ComparisonDiagnostics = null,
+                    SelectedEvidence = null
                 };
             string metadataHash = ComputeMetadataHash(storedEvent);
             await using var insert = connection.CreateCommand();
@@ -86,7 +87,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     ContextTurnsJson, ContextSummary, PendingClarificationJson, ComparisonDiagnosticsJson,
                     LiveKnowledgeProvider, LiveKnowledgeSchemaVersion, LiveKnowledgeHash,
                     LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness,
-                    MetadataHash)
+                    SelectedEvidenceJson, MetadataHash)
                 VALUES (
                     $environment, $eventId, $requestId, $source, $stage, $outcome, $recordedAtUtc,
                     $elapsedMilliseconds, $detailCode, $intent, $focus, $searchQuery,
@@ -99,7 +100,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     $contextTurnsJson, $contextSummary, $pendingClarificationJson, $comparisonDiagnosticsJson,
                     $liveKnowledgeProvider, $liveKnowledgeSchemaVersion, $liveKnowledgeHash,
                     $liveKnowledgeCaptureAgeMinutes, $liveKnowledgeFreshness,
-                    $metadataHash)
+                    $selectedEvidenceJson, $metadataHash)
                 ON CONFLICT(Environment, EventId) DO NOTHING;
                 """;
             BindEvent(insert, storedEvent, environment, metadataHash);
@@ -152,7 +153,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                    ComparisonSubjectCount, ComparisonAttributeCategory, ComparisonResultCategory,
                    ContextTurnsJson, ContextSummary, PendingClarificationJson, ComparisonDiagnosticsJson,
                    LiveKnowledgeProvider, LiveKnowledgeSchemaVersion, LiveKnowledgeHash,
-                   LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness
+                   LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness, SelectedEvidenceJson
             FROM Trace
             WHERE Environment = $environment AND RequestId = $requestId
             ORDER BY RecordedAtUtc, EventId;
@@ -632,11 +633,11 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         clearContent.CommandText = """
             UPDATE Trace SET Question = NULL, Answer = NULL, SearchQuery = NULL, EntityCandidatesJson = NULL,
                 ContextTurnsJson = NULL, ContextSummary = NULL, PendingClarificationJson = NULL,
-                ComparisonDiagnosticsJson = NULL
+                ComparisonDiagnosticsJson = NULL, SelectedEvidenceJson = NULL
             WHERE RecordedAtUtc < $contentCutoff AND
               (Question IS NOT NULL OR Answer IS NOT NULL OR SearchQuery IS NOT NULL OR EntityCandidatesJson IS NOT NULL OR
                ContextTurnsJson IS NOT NULL OR ContextSummary IS NOT NULL OR PendingClarificationJson IS NOT NULL OR
-               ComparisonDiagnosticsJson IS NOT NULL)
+               ComparisonDiagnosticsJson IS NOT NULL OR SelectedEvidenceJson IS NOT NULL)
               AND ($environment IS NULL OR Environment = $environment);
             """;
         clearContent.Parameters.AddWithValue("$contentCutoff", FormatTimestamp(now - contentRetention));
@@ -829,6 +830,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         EnsureColumn(connection, "Trace", "LiveKnowledgeHash", "TEXT NULL");
         EnsureColumn(connection, "Trace", "LiveKnowledgeCaptureAgeMinutes", "REAL NULL");
         EnsureColumn(connection, "Trace", "LiveKnowledgeFreshness", "TEXT NULL");
+        EnsureColumn(connection, "Trace", "SelectedEvidenceJson", "TEXT NULL");
     }
 
     private static async Task InsertAuditAsync(
@@ -935,6 +937,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         command.Parameters.AddWithValue("$liveKnowledgeHash", (object?)traceEvent.LiveKnowledgeHash ?? DBNull.Value);
         command.Parameters.AddWithValue("$liveKnowledgeCaptureAgeMinutes", (object?)traceEvent.LiveKnowledgeCaptureAgeMinutes ?? DBNull.Value);
         command.Parameters.AddWithValue("$liveKnowledgeFreshness", (object?)traceEvent.LiveKnowledgeFreshness ?? DBNull.Value);
+        command.Parameters.AddWithValue("$selectedEvidenceJson", (object?)SerializeNullable(traceEvent.SelectedEvidence) ?? DBNull.Value);
         command.Parameters.AddWithValue("$metadataHash", metadataHash);
     }
 
@@ -982,7 +985,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         reader.IsDBNull(40) ? null : reader.GetInt32(40),
         ReadNullableString(reader, 41),
         reader.IsDBNull(42) ? null : reader.GetDouble(42),
-        ReadNullableString(reader, 43));
+        ReadNullableString(reader, 43),
+        DeserializeNullable<SparkySelectedKnowledgeEvidence[]>(reader, 44));
 
     private static string ComputeMetadataHash(SparkyTraceEvent traceEvent)
     {

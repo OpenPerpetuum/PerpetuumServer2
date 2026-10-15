@@ -13,6 +13,12 @@ internal sealed record SparkyTraceEventRequest(
     long? ElapsedMilliseconds = null,
     string? DetailCode = null);
 
+internal sealed record SparkySelectedKnowledgeEvidence(
+    string SourceId,
+    int? LanguageId,
+    string Authority,
+    string Text);
+
 internal sealed record SparkyTraceEvent(
     Guid EventId,
     Guid RequestId,
@@ -57,7 +63,8 @@ internal sealed record SparkyTraceEvent(
     int? LiveKnowledgeSchemaVersion = null,
     string? LiveKnowledgeHash = null,
     double? LiveKnowledgeCaptureAgeMinutes = null,
-    string? LiveKnowledgeFreshness = null);
+    string? LiveKnowledgeFreshness = null,
+    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null);
 
 internal sealed record SparkyTraceAppendResult(
     IReadOnlyList<Guid> AcknowledgedEventIds,

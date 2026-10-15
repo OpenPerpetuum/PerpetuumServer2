@@ -17,7 +17,7 @@ internal sealed record SparkyKnowledgeBundle(
     IReadOnlyList<SparkyKnowledgePassage> KnowledgePassages,
     SparkySearchIndex SearchIndex)
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     public IReadOnlyList<SparkyRobotRecord> Robots { get; init; } = [];
     public IReadOnlyList<SparkyRobotModuleRecord> RobotModules { get; init; } = [];
@@ -30,7 +30,19 @@ internal sealed record SparkyBundleManifest(
     string GameContentRevision,
     DateTimeOffset BuiltAtUtc,
     IReadOnlyDictionary<int, string> DictionaryHashes,
-    IReadOnlyDictionary<string, string> SourceHashes);
+    IReadOnlyDictionary<string, string> SourceHashes,
+    IReadOnlyList<SparkyKnowledgeAttribution>? KnowledgeAttributions = null,
+    IReadOnlyList<SparkyKnowledgeLicenseNotice>? KnowledgeLicenseNotices = null);
+
+internal sealed record SparkyKnowledgeAttribution(
+    string SourceId,
+    string RepositoryId,
+    string RelativePath,
+    string LicenseId,
+    string AttributionText,
+    string? RepositoryRevision);
+
+internal sealed record SparkyKnowledgeLicenseNotice(string LicenseId, string Text);
 
 internal sealed record SparkySupportedLanguage(
     int LanguageId,
@@ -43,7 +55,9 @@ internal sealed record SparkyKnowledgePassage(
     string SourceCategory,
     string SourceRevision,
     string Sha256,
-    string Text);
+    string Text,
+    int? LanguageId = null,
+    string? Authority = null);
 
 internal sealed record SparkySearchIndex(
     IReadOnlyDictionary<string, IReadOnlyList<int>> TokenToPassageIndexes,
@@ -75,7 +89,7 @@ internal static class SparkyKnowledgeBundleValidator
 {
     public static void Validate(SparkyKnowledgeBundle bundle)
     {
-        if (bundle.SchemaVersion is not (1 or 2 or 3 or SparkyKnowledgeBundle.CurrentSchemaVersion))
+        if (bundle.SchemaVersion is not (1 or 2 or 3 or 4 or SparkyKnowledgeBundle.CurrentSchemaVersion))
         {
             throw new InvalidDataException($"Unsupported Sparky bundle schema version {bundle.SchemaVersion}.");
         }
@@ -194,6 +208,7 @@ internal static class SparkyKnowledgeBundleValidator
         }
 
         ValidateRobotSections(bundle, languages.Keys);
+        ValidateKnowledgeAttributions(bundle);
 
         for (var index = 0; index < bundle.KnowledgePassages.Count; index++)
         {
@@ -204,6 +219,10 @@ internal static class SparkyKnowledgeBundleValidator
                 string.IsNullOrWhiteSpace(passage.SourceRevision) ||
                 string.IsNullOrWhiteSpace(passage.Sha256) || string.IsNullOrWhiteSpace(passage.Text) ||
                 passage.Text.Length > SparkyKnowledgeIndexLimits.MaxPassageCharacters ||
+                bundle.SchemaVersion >= 5 &&
+                    (passage.Authority is not ("curated" or "opwiki") ||
+                     passage.LanguageId is int passageLanguageId && !languages.ContainsKey(passageLanguageId) ||
+                     passage.Authority == "opwiki" && passage.LanguageId is null) ||
                 !bundle.Manifest.SourceHashes.TryGetValue(passage.SourceId, out var sourceRevision) ||
                 !string.Equals(sourceRevision, passage.SourceRevision, StringComparison.OrdinalIgnoreCase) ||
                 Regex.IsMatch(passage.Text, @"(?i)([a-z]:\\|/src/|\.cs\b|password\s*[:=]|bearer\s+[a-z0-9._-]{16,}|connection string|select\s+\*\s+from|insert\s+into|delete\s+from)"))
@@ -260,6 +279,79 @@ internal static class SparkyKnowledgeBundleValidator
             throw new InvalidDataException("The Sparky bundle alias ambiguity records do not match its localized item, recipe, robot, and module names.");
         }
     }
+
+    private static void ValidateKnowledgeAttributions(SparkyKnowledgeBundle bundle)
+    {
+        if (bundle.SchemaVersion < 5)
+        {
+            return;
+        }
+
+        IReadOnlyList<SparkyKnowledgeAttribution> attributions = bundle.Manifest.KnowledgeAttributions ?? [];
+        IReadOnlyList<SparkyKnowledgeLicenseNotice> licenseNotices = bundle.Manifest.KnowledgeLicenseNotices ?? [];
+        var noticesById = new Dictionary<string, SparkyKnowledgeLicenseNotice>(StringComparer.Ordinal);
+        foreach (SparkyKnowledgeLicenseNotice? notice in licenseNotices)
+        {
+            if (notice is null || !IsValidLicenseId(notice.LicenseId) ||
+                string.IsNullOrWhiteSpace(notice.Text) || notice.Text.Length > 100_000 ||
+                !IsSafeMetadataText(notice.Text) || !noticesById.TryAdd(notice.LicenseId, notice))
+            {
+                throw new InvalidDataException("The Sparky bundle contains an invalid or duplicate knowledge license notice.");
+            }
+        }
+
+        var attributionSourceIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (SparkyKnowledgeAttribution? attribution in attributions)
+        {
+            if (attribution is null ||
+                attribution.SourceId is null ||
+                !Regex.IsMatch(attribution.SourceId, @"\A[a-zA-Z0-9_-]{1,80}\z") ||
+                !bundle.Manifest.SourceHashes.ContainsKey(attribution.SourceId) ||
+                !attributionSourceIds.Add(attribution.SourceId) ||
+                string.IsNullOrWhiteSpace(attribution.RepositoryId) || attribution.RepositoryId.Length > 200 ||
+                attribution.RepositoryId.Any(char.IsControl) || attribution.RepositoryId.Contains('\\') ||
+                !IsNormalizedRelativePath(attribution.RelativePath) || !IsValidLicenseId(attribution.LicenseId) ||
+                string.IsNullOrWhiteSpace(attribution.AttributionText) || attribution.AttributionText.Length > 500 ||
+                !IsSafeMetadataText(attribution.AttributionText) ||
+                attribution.RepositoryRevision is { Length: > 128 } ||
+                attribution.RepositoryRevision is not null && !IsSafeMetadataText(attribution.RepositoryRevision) ||
+                !noticesById.ContainsKey(attribution.LicenseId))
+            {
+                throw new InvalidDataException("The Sparky bundle contains invalid or unmatched knowledge attribution metadata.");
+            }
+        }
+
+        if (bundle.KnowledgePassages.Any(passage => passage is not null && passage.Authority == "opwiki" &&
+                !attributionSourceIds.Contains(passage.SourceId)))
+        {
+            throw new InvalidDataException("Every OPWiki passage must have matching source attribution and a license notice.");
+        }
+
+        if (noticesById.Keys.Any(licenseId => !attributions.Any(attribution =>
+                attribution is not null && string.Equals(attribution.LicenseId, licenseId, StringComparison.Ordinal))))
+        {
+            throw new InvalidDataException("The Sparky bundle contains an unmatched knowledge license notice.");
+        }
+    }
+
+    private static bool IsValidLicenseId(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= 80 && char.IsAsciiLetterOrDigit(value[0]) &&
+        value.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '+' or '-');
+
+    private static bool IsNormalizedRelativePath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 512 || value.Contains('\\') ||
+            Path.IsPathRooted(value) || value.Contains(':'))
+        {
+            return false;
+        }
+
+        return value.Split('/').All(component => component.Length > 0 && component is not ("." or "..") &&
+            !component.EndsWith(' ') && !component.EndsWith('.'));
+    }
+
+    private static bool IsSafeMetadataText(string value) =>
+        !value.Any(character => char.IsControl(character) && character is not ('\r' or '\n' or '\t'));
 
     private static void ValidateRobotSections(SparkyKnowledgeBundle bundle, IEnumerable<int> languageIds)
     {

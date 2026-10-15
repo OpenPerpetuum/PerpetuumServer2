@@ -86,6 +86,46 @@ public sealed class SparkyTraceEventValidationTests
         Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidFreshness));
     }
 
+    [Fact]
+    public void Selected_knowledge_evidence_is_bounded_and_uses_supported_metadata()
+    {
+        var valid = new SparkyTraceEvent(
+            Guid.Parse("10000000-0000-0000-0000-000000000010"),
+            Guid.Parse("20000000-0000-0000-0000-000000000001"),
+            "AI", "retrieval", "completed", new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero)) with
+        {
+            SelectedEvidence = [new SparkySelectedKnowledgeEvidence(
+                "opwiki-faq-l4", 4, "opwiki", "A bounded retrieved passage.")]
+        };
+        var invalidLanguage = valid with
+        {
+            SelectedEvidence = [valid.SelectedEvidence![0] with { LanguageId = 5 }]
+        };
+        var invalidSize = valid with
+        {
+            SelectedEvidence = [valid.SelectedEvidence![0] with { Text = new string('x', 1601) }]
+        };
+        var invalidAuthority = valid with
+        {
+            SelectedEvidence = [valid.SelectedEvidence![0] with { Authority = "untrusted" }]
+        };
+        var invalidNullText = valid with
+        {
+            SelectedEvidence = [valid.SelectedEvidence![0] with { Text = null! }]
+        };
+        var invalidEmptyText = valid with
+        {
+            SelectedEvidence = [valid.SelectedEvidence![0] with { Text = string.Empty }]
+        };
+
+        Assert.True(SparkyTraceEventValidator.IsValidStoreEvent(valid));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidLanguage));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidSize));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidAuthority));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidNullText));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidEmptyText));
+    }
+
     private static SparkyTraceEventRequest Event(string eventId, string source, string stage, string outcome) => new(
         Guid.Parse(eventId),
         Guid.Parse("20000000-0000-0000-0000-000000000001"),

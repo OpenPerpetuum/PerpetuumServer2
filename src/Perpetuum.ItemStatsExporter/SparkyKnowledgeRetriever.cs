@@ -24,7 +24,8 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
         bool prioritizeEntityDefinitions = false,
         double minimumRelevanceScore = MinimumRelevanceScore,
         IReadOnlyList<string>? sourceCategories = null,
-        SparkyLiveKnowledgeReadView? liveKnowledge = null)
+        SparkyLiveKnowledgeReadView? liveKnowledge = null,
+        int? languageId = null)
     {
         IReadOnlyList<SparkyKnowledgePassage> passages = liveKnowledge is null || liveKnowledge.Supplement.Passages.Count == 0
             ? bundle.KnowledgePassages
@@ -147,11 +148,19 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
             }
         }
 
-        int[] rankedIndexes = passageMatches
+        IEnumerable<KeyValuePair<int, (double BestScore, int QueryMatchCount, double BestMatchedWeight, bool HasEntityDefinition)>> eligibleMatches = passageMatches
             .Where(entry => sourceCategories is null || sourceCategories.Contains(
                 passages[entry.Key].SourceCategory, StringComparer.Ordinal))
-            .Where(entry => liveKnowledge is null || !liveKnowledge.ExcludedSourceIds.Contains(passages[entry.Key].SourceId))
-            .OrderByDescending(entry => entry.Value.HasEntityDefinition)
+            .Where(entry => liveKnowledge is null || !liveKnowledge.ExcludedSourceIds.Contains(passages[entry.Key].SourceId));
+        if (languageId is int requestedLanguageId)
+        {
+            eligibleMatches = eligibleMatches.Where(entry =>
+                passages[entry.Key].LanguageId is null or 0 || passages[entry.Key].LanguageId == requestedLanguageId);
+        }
+
+        int[] rankedIndexes = eligibleMatches
+            .OrderBy(entry => GetLanguageRank(passages[entry.Key], languageId))
+            .ThenByDescending(entry => entry.Value.HasEntityDefinition)
             .ThenByDescending(entry => entry.Value.BestScore)
             .ThenByDescending(entry => entry.Value.QueryMatchCount)
             .ThenByDescending(entry => entry.Value.BestMatchedWeight)
@@ -182,6 +191,16 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
         }
 
         return results;
+    }
+
+    private static int GetLanguageRank(SparkyKnowledgePassage passage, int? languageId)
+    {
+        if (languageId is null)
+        {
+            return 0;
+        }
+
+        return passage.LanguageId == languageId ? 0 : passage.LanguageId is null ? 1 : 2;
     }
 
     private static int[] SelectSourceDiversePassages(

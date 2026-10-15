@@ -144,7 +144,8 @@ internal static partial class SparkyTraceEventValidator
         IsContextTurnsValid(traceEvent.ContextTurns) &&
         IsContentTextValid(traceEvent.ContextSummary, SparkyApiRequest.MaximumSummaryCharacters) &&
         IsPendingClarificationValid(traceEvent.PendingClarification) &&
-        IsComparisonDiagnosticsValid(traceEvent.ComparisonDiagnostics);
+        IsComparisonDiagnosticsValid(traceEvent.ComparisonDiagnostics) &&
+        IsSelectedEvidenceValid(traceEvent.SelectedEvidence);
 
     internal static bool IsAllowedSource(string source, bool allowAiSource) =>
         ExternalSources.Contains(source) || allowAiSource && source == "AI";
@@ -298,6 +299,26 @@ internal static partial class SparkyTraceEventValidator
             IsContentTextValid(fact.Unit, 32) &&
             IsNonNegativeDecimal(fact.Difference) &&
             (fact.LeadingSubjectName is null || names.Contains(fact.LeadingSubjectName)));
+    }
+
+    private static bool IsSelectedEvidenceValid(IReadOnlyList<SparkySelectedKnowledgeEvidence>? evidence)
+    {
+        if (evidence is null)
+        {
+            return true;
+        }
+
+        if (evidence.Count > 8 || evidence.Any(item => item is null ||
+                !Regex.IsMatch(item.SourceId ?? string.Empty, @"\A[a-zA-Z0-9_-]{1,80}\z") ||
+                item.LanguageId is int languageId && languageId is not (0 or 2 or 3 or 4) ||
+                item.Authority is not ("curated" or "opwiki") ||
+                string.IsNullOrWhiteSpace(item.Text) ||
+                !IsContentTextValid(item.Text, SparkyKnowledgeIndexLimits.MaxPassageCharacters)))
+        {
+            return false;
+        }
+
+        return evidence.Sum(item => item.Text.Length) <= 8000;
     }
 
     private static bool IsNonNegativeDecimal(string value) =>
