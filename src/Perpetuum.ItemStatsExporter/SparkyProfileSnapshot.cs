@@ -22,7 +22,8 @@ internal sealed record SparkyProfileDraft(
     int ConversationHistoryCharacters = 4000,
     double AnswerTemperature = 0.2,
     double AnswerTopP = 0.9,
-    SparkyLiveKnowledgeSettings? LiveKnowledge = null)
+    SparkyLiveKnowledgeSettings? LiveKnowledge = null,
+    IReadOnlyList<SparkyKnowledgeOverlay>? KnowledgeOverlays = null)
 {
     public static SparkyProfileDraft CreateDefault(
         string modelId,
@@ -34,7 +35,7 @@ internal sealed record SparkyProfileDraft(
         bool captureContent,
         int contentRetentionDays,
         int metadataRetentionDays) => new(
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             ModelId: modelId,
             MaxAnswerCharacters: Math.Min(maxAnswerCharacters, 2000),
             MaxCompletionTokens: Math.Min(maxCompletionTokens, 4096),
@@ -51,7 +52,8 @@ internal sealed record SparkyProfileDraft(
             ConversationHistoryCharacters: 4000,
             AnswerTemperature: 0.2,
             AnswerTopP: 0.9,
-            LiveKnowledge: new SparkyLiveKnowledgeSettings());
+            LiveKnowledge: new SparkyLiveKnowledgeSettings(),
+            KnowledgeOverlays: []);
 }
 
 internal sealed record SparkyLiveKnowledgeSettings(int CurrentSnapshotMaxAgeMinutes = 15);

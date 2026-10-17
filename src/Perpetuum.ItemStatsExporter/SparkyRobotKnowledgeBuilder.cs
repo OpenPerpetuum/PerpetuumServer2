@@ -199,7 +199,8 @@ internal sealed class SparkyRobotKnowledgeBuilder
             component.ED.Name,
             displayName,
             ProjectStats(component.BuildPropertiesDictionary(), language, metadata),
-            component.MaxSlots);
+            component.MaxSlots,
+            component.Type.ToString());
     }
 
     private static SparkyLocalizedRobotModuleView BuildModuleView(

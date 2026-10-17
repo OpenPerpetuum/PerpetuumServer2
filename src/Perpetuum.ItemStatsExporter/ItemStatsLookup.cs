@@ -10,7 +10,9 @@ internal static class ItemStatsLookup
         int languageId,
         string? contextItem = null,
         int? contextLanguageId = null,
-        string? englishFollowUpQuery = null)
+        string? englishFollowUpQuery = null,
+        bool matchAliasWithinQuestion = false,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         var language = bundle.Languages.FirstOrDefault(candidate => candidate.LanguageId == languageId);
         var english = bundle.Languages.FirstOrDefault(candidate => candidate.LanguageId == 0);
@@ -43,12 +45,14 @@ internal static class ItemStatsLookup
                 .Where(alias => !string.IsNullOrWhiteSpace(alias))
                 .Select(alias => Normalize(alias!))
                 .Where(alias => alias.Length > 0)
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "item", item.DefinitionName, languageId).Select(Normalize))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             string[] contextAliases = item.LocalizedViews.Values
                 .Where(view => view.HasLocalizedDisplayName && !string.IsNullOrWhiteSpace(view.DisplayName))
                 .Select(view => Normalize(view.DisplayName!))
                 .Append(Normalize(englishName))
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "item", item.DefinitionName).Select(Normalize))
                 .Where(alias => alias.Length > 0)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
@@ -82,12 +86,14 @@ internal static class ItemStatsLookup
                 .Where(alias => !string.IsNullOrWhiteSpace(alias))
                 .Select(alias => Normalize(alias!))
                 .Where(alias => alias.Length > 0)
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "item", recipe.DefinitionName, languageId).Select(Normalize))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
             string[] contextAliases = recipe.LocalizedViews.Values
                 .Where(view => !string.IsNullOrWhiteSpace(view.DisplayName))
                 .Select(view => Normalize(view.DisplayName!))
                 .Append(englishName is null ? string.Empty : Normalize(englishName))
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "item", recipe.DefinitionName).Select(Normalize))
                 .Where(alias => alias.Length > 0)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
@@ -159,7 +165,8 @@ internal static class ItemStatsLookup
                 SparkyEntityKind.Item,
                 candidates,
                 bundle.EntityResolutionRules!,
-                languageId);
+                languageId,
+                matchAliasWithinQuestion);
 
             if (tieredResolution.Status == "found" && tieredResolution.DefinitionName is not null &&
                 catalog.TryGetValue(tieredResolution.DefinitionName, out LookupItem? resolvedItem))

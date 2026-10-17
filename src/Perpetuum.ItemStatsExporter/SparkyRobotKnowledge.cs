@@ -33,7 +33,8 @@ internal sealed record SparkyLocalizedRobotComponentView(
     string DefinitionName,
     string DisplayName,
     IReadOnlyList<AnswerStat> Stats,
-    int SlotCount);
+    int SlotCount,
+    string? ComponentType = null);
 
 internal sealed record SparkyRobotCompatibility(
     string ComponentDefinitionName,
@@ -83,7 +84,8 @@ internal sealed record SparkyRobotComponentFact(
     string DisplayName,
     IReadOnlyList<SparkyRobotStatFact> Stats,
     int SlotCount,
-    IReadOnlyList<int> EligibleSlots);
+    IReadOnlyList<int> EligibleSlots,
+    string? ComponentType = null);
 
 internal sealed record SparkyRobotModuleFact(
     string DisplayName,

@@ -11,7 +11,13 @@ internal static class SparkyRobotIntentResolver
         @"\b(?:bonuses|bonus|boni|b[oô]nus|bónus|бонус\w*)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex ComponentPattern = new(
-        @"\b(?:components?|parts?|head|chassis|legs|komponenten?|bestandteile?|bauteile?|teile|componentes?|partes|peças|pecas|cabeça|cabeca|chassi|pernas|компонент\w*|част\w*|голов\w*|шасс\w*|ног\w*)\b",
+        @"\b(?:components?|parts?|head|chassis|legs?|slots?|slot\s+count|komponenten?|bestandteile?|bauteile?|teile|kopf|bein(?:e)?|slots?|componentes?|partes|peças|pecas|cabeça|cabeca|chassi|perna(?:s)?|ranhuras?|компонент\w*|част\w*|голов\w*|шасс\w*|ног\w*|слот\w*)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex SlotCountPattern = new(
+        @"\b(?:how\s+many\s+(?:leg|head|chassis)?\s*slots?|number\s+of\s+(?:leg|head|chassis)?\s*slots?|slots?\s+(?:on|in|does|do)|slot\s+count|anzahl\s+(?:der\s+)?(?:bein|kopf|chassis)?\s*slots?|quantos?\s+(?:slots?|ranhuras?)|сколько\s+(?:слот\w*|ячеек))\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex SpecificComponentPattern = new(
+        @"\b(leg|legs|head|chassis|bein|beine|kopf|perna|pernas|cabeça|cabeca|chassi|ног\w*|голов\w*|шасс\w*)\b",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex CompatibilityPattern = new(
         @"\b(?:fit|fits|fitting|compatible|compatibility|equip|equipped|install|installed|passen|passt|passend|kompatibel|einbauen|cabe|encaix\w*|serve|compat[ií]vel|equip\w*|instal\w*|подойд\w*|совместим\w*|установ\w*|помест\w*|встав\w*)\b",
@@ -41,7 +47,8 @@ internal static class SparkyRobotIntentResolver
     public static SparkyQuestionInterpretation CorrectStructuredItemQuestion(
         string question,
         SparkyQuestionInterpretation interpretation,
-        SparkyKnowledgeBundle bundle)
+        SparkyKnowledgeBundle bundle,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         if (interpretation.Comparison is { IsComparison: true })
         {
@@ -72,7 +79,8 @@ internal static class SparkyRobotIntentResolver
                 question,
                 interpretation.EnglishSearchQuery,
                 bundle,
-                interpretation.LanguageId);
+                interpretation.LanguageId,
+                knowledgeOverlays);
             if (mentionedRobots.Count >= 2)
             {
                 if (BonusPattern.IsMatch(searchText) ||
@@ -98,7 +106,8 @@ internal static class SparkyRobotIntentResolver
                 question,
                 interpretation.EnglishSearchQuery,
                 bundle,
-                interpretation.LanguageId);
+                interpretation.LanguageId,
+                knowledgeOverlays);
             SparkyRobotQuestionFocus speedFocus = mentionedRobots.Count switch
             {
                 0 => SparkyRobotQuestionFocus.Fastest,
@@ -118,7 +127,8 @@ internal static class SparkyRobotIntentResolver
                 question,
                 interpretation.EnglishSearchQuery,
                 bundle,
-                interpretation.LanguageId))
+                interpretation.LanguageId,
+                knowledgeOverlays))
         {
             return interpretation;
         }
@@ -126,13 +136,18 @@ internal static class SparkyRobotIntentResolver
         bool hasStats = StatsPattern.IsMatch(searchText);
         bool hasBonuses = BonusPattern.IsMatch(searchText);
         bool hasComponents = ComponentPattern.IsMatch(searchText);
+        bool asksSlotCount = SlotCountPattern.IsMatch(searchText);
 
         SparkyRobotQuestionFocus? focus = null;
-        if (CompatibilityPattern.IsMatch(searchText))
+        if (asksSlotCount)
+        {
+            focus = SparkyRobotQuestionFocus.Components;
+        }
+        else if (CompatibilityPattern.IsMatch(searchText))
         {
             focus = SparkyRobotQuestionFocus.ModuleCompatibility;
         }
-        else if (hasBonuses && (hasStats || hasComponents) || hasStats && hasComponents)
+        else if (hasBonuses && hasStats || hasStats && hasComponents)
         {
             focus = SparkyRobotQuestionFocus.General;
         }
@@ -157,5 +172,42 @@ internal static class SparkyRobotIntentResolver
                 RobotFocus = focus,
                 CatalogFocus = null
             };
+    }
+
+    public static string? GetRequestedComponentType(string question, string? englishSearchQuery)
+    {
+        string searchText = string.Join(' ', new[] { question, englishSearchQuery }
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (!SlotCountPattern.IsMatch(searchText))
+        {
+            return null;
+        }
+
+        Match match = SpecificComponentPattern.Match(searchText);
+        if (!match.Success)
+        {
+            return null;
+        }
+
+        string value = match.Value.ToLowerInvariant();
+        if (value.StartsWith("leg", StringComparison.Ordinal) || value.StartsWith("bein", StringComparison.Ordinal) ||
+            value.StartsWith("perna", StringComparison.Ordinal) || value.StartsWith("ног", StringComparison.Ordinal))
+        {
+            return "Leg";
+        }
+
+        if (value.StartsWith("head", StringComparison.Ordinal) || value.StartsWith("kopf", StringComparison.Ordinal) ||
+            value.StartsWith("cabe", StringComparison.Ordinal) || value.StartsWith("голов", StringComparison.Ordinal))
+        {
+            return "Head";
+        }
+
+        if (value.StartsWith("chassis", StringComparison.Ordinal) || value.StartsWith("chassi", StringComparison.Ordinal) ||
+            value.StartsWith("шасс", StringComparison.Ordinal))
+        {
+            return "Chassis";
+        }
+
+        return null;
     }
 }

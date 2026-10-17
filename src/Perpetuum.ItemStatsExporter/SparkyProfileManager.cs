@@ -56,6 +56,7 @@ internal sealed class SparkyProfileManager
     private readonly ConcurrentDictionary<SparkyApiProfile, SparkyProfileRevisionRecord> _drafts = new();
     private readonly Dictionary<SparkyApiProfile, List<SparkyProfileRevisionRecord>> _memoryRevisions = new();
     private readonly Dictionary<SparkyApiProfile, List<SparkyProfileAuditRecord>> _memoryAudit = new();
+    private readonly List<string> _initializationDiagnostics = [];
     private readonly SemaphoreSlim _mutation = new(1, 1);
 
     public SparkyProfileManager(
@@ -74,6 +75,8 @@ internal sealed class SparkyProfileManager
         _memoryAudit[SparkyApiProfile.Dev] = [];
         _memoryAudit[SparkyApiProfile.Live] = [];
     }
+
+    public IReadOnlyList<string> InitializationDiagnostics => _initializationDiagnostics.ToArray();
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -100,7 +103,8 @@ internal sealed class SparkyProfileManager
             if (draft is not null)
                 _drafts[profile] = draft;
 
-            if (active is not null && TryCreateSnapshot(active, out var snapshot))
+            string? restoreFailure = null;
+            if (active is not null && TryCreateSnapshot(active, out var snapshot, out restoreFailure))
             {
                 _active[profile] = snapshot;
                 continue;
@@ -109,10 +113,18 @@ internal sealed class SparkyProfileManager
             // Do not replace a persisted but unreadable active revision with a new default.
             // Keeping the profile unavailable is safer than silently discarding its configuration.
             if (active is not null)
+            {
+                _initializationDiagnostics.Add(
+                    $"Profile {profile} active revision '{active.RevisionId}' (bundle '{active.BundleVersion}') could not be restored: {restoreFailure}");
                 continue;
+            }
 
             if (profile == SparkyApiProfile.Live)
+            {
+                string source = _store is null ? "in-memory profile state" : "persistent profile storage";
+                _initializationDiagnostics.Add($"Live is enabled, but no active Live revision was found in {source}.");
                 continue;
+            }
 
             SparkyProfileDraft configuration = SparkyProfileDraft.CreateDefault(
                 _defaults.ModelId,
@@ -183,6 +195,17 @@ internal sealed class SparkyProfileManager
         return revision is not null && TryCreateSnapshot(revision, out var resolved) ? resolved : null;
     }
 
+    public async Task<SparkyProfileSnapshot?> GetRevisionSnapshotAsync(
+        SparkyApiProfile profile,
+        string revisionId,
+        CancellationToken cancellationToken = default)
+    {
+        var revisions = await GetRevisionsAsync(profile, cancellationToken).ConfigureAwait(false);
+        var revision = revisions.FirstOrDefault(candidate =>
+            string.Equals(candidate.RevisionId, revisionId, StringComparison.Ordinal));
+        return revision is not null && TryCreateSnapshot(revision, out var resolved) ? resolved : null;
+    }
+
     public SparkyProfileSummary[] GetSummaries() => Enum.GetValues<SparkyApiProfile>()
         .Select(profile =>
         {
@@ -227,7 +250,11 @@ internal sealed class SparkyProfileManager
         {
             try
             {
-                _ = _bundles.GetRequired(configuration.BundleVersion);
+                var bundle = _bundles.GetRequired(configuration.BundleVersion);
+                errors.AddRange(SparkyKnowledgeOverlayValidator.Validate(
+                    bundle,
+                    bundle.Languages.Select(language => language.LanguageId).ToHashSet(),
+                    configuration.KnowledgeOverlays));
             }
             catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
             {
@@ -257,6 +284,15 @@ internal sealed class SparkyProfileManager
         await _mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            IReadOnlyList<string> overlayErrors = Validate(profile, configuration)
+                .Where(error => error.StartsWith("Knowledge", StringComparison.Ordinal) ||
+                                error.StartsWith("Entity alias", StringComparison.Ordinal) ||
+                                error.StartsWith("Curated passage", StringComparison.Ordinal) ||
+                                error.StartsWith("OverlayId", StringComparison.Ordinal))
+                .ToArray();
+            if (overlayErrors.Count > 0)
+                return new(false, Errors: overlayErrors, ErrorCode: "invalid_knowledge_overlays");
+
             var revision = NewRevision(profile, configuration, isDraft: true);
             await PersistDraftAsync(revision, reason, cancellationToken).ConfigureAwait(false);
             _drafts[profile] = revision;
@@ -450,15 +486,34 @@ internal sealed class SparkyProfileManager
     }
 
     private bool TryCreateSnapshot(SparkyProfileRevisionRecord revision, out SparkyProfileSnapshot snapshot)
+        => TryCreateSnapshot(revision, out snapshot, out _);
+
+    private bool TryCreateSnapshot(
+        SparkyProfileRevisionRecord revision,
+        out SparkyProfileSnapshot snapshot,
+        out string? failure)
     {
         snapshot = null!;
+        failure = null;
         try
         {
             var configuration = DeserializeDraft(revision.ConfigurationJson);
             var errors = SparkyProfileValidator.Validate(configuration, _languageIds, _defaults.MaxConcurrentRequests);
             if (errors.Count > 0)
+            {
+                failure = "profile validation failed: " + string.Join("; ", errors);
                 return false;
+            }
             var bundle = _bundles.GetRequired(configuration.BundleVersion);
+            var overlayErrors = SparkyKnowledgeOverlayValidator.Validate(
+                bundle,
+                bundle.Languages.Select(language => language.LanguageId).ToHashSet(),
+                configuration.KnowledgeOverlays);
+            if (overlayErrors.Count > 0)
+            {
+                failure = "knowledge overlay validation failed: " + string.Join("; ", overlayErrors);
+                return false;
+            }
             snapshot = new SparkyProfileSnapshot(
                 revision.Profile,
                 revision.RevisionId,
@@ -469,6 +524,7 @@ internal sealed class SparkyProfileManager
         }
         catch (Exception exception) when (exception is JsonException or InvalidDataException or IOException)
         {
+            failure = $"{exception.GetType().Name}: {exception.Message}";
             return false;
         }
     }
@@ -490,11 +546,15 @@ internal sealed class SparkyProfileManager
     {
         var configuration = JsonSerializer.Deserialize<SparkyProfileDraft>(json, JsonOptions)
             ?? throw new InvalidDataException("The Sparky profile configuration is empty.");
-        configuration = configuration with { LiveKnowledge = configuration.LiveKnowledge ?? new SparkyLiveKnowledgeSettings() };
+        configuration = configuration with
+        {
+            LiveKnowledge = configuration.LiveKnowledge ?? new SparkyLiveKnowledgeSettings(),
+            KnowledgeOverlays = configuration.KnowledgeOverlays ?? []
+        };
         return configuration.SchemaVersion switch
         {
-            1 => configuration with { SchemaVersion = 2 },
-            2 => configuration,
+            1 or 2 => configuration with { SchemaVersion = 3 },
+            3 => configuration,
             _ => throw new InvalidDataException("The Sparky profile schema version is unsupported.")
         };
     }
@@ -505,7 +565,7 @@ internal sealed class SparkyProfileManager
         previous is null
             ? [
                 "modelId", "personaStyle", "routeAliases", "retrieval", "answerLimits",
-                "inferenceLimits", "conversationContext", "answerModelTuning", "liveKnowledge", "bundleVersion", "contentCapture", "retention"
+                "inferenceLimits", "conversationContext", "answerModelTuning", "liveKnowledge", "knowledgeOverlays", "bundleVersion", "contentCapture", "retention"
             ]
             : GetDifferentFields(configuration, previous);
 
@@ -513,7 +573,7 @@ internal sealed class SparkyProfileManager
         SparkyProfileDraft current,
         SparkyProfileDraft previous)
     {
-        var changed = new List<string>(11);
+        var changed = new List<string>(12);
         if (!string.Equals(current.ModelId, previous.ModelId, StringComparison.Ordinal))
             changed.Add("modelId");
         if (!string.Equals(current.PersonaStyle, previous.PersonaStyle, StringComparison.Ordinal))
@@ -535,6 +595,8 @@ internal sealed class SparkyProfileManager
             changed.Add("answerModelTuning");
         if (!JsonEqual(current.LiveKnowledge, previous.LiveKnowledge))
             changed.Add("liveKnowledge");
+        if (!JsonEqual(current.KnowledgeOverlays, previous.KnowledgeOverlays))
+            changed.Add("knowledgeOverlays");
         if (!string.Equals(current.BundleVersion, previous.BundleVersion, StringComparison.Ordinal))
             changed.Add("bundleVersion");
         if (current.CaptureContent != previous.CaptureContent)

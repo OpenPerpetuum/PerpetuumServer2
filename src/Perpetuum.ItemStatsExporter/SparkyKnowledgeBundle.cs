@@ -17,11 +17,16 @@ internal sealed record SparkyKnowledgeBundle(
     IReadOnlyList<SparkyKnowledgePassage> KnowledgePassages,
     SparkySearchIndex SearchIndex)
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     public IReadOnlyList<SparkyRobotRecord> Robots { get; init; } = [];
     public IReadOnlyList<SparkyRobotModuleRecord> RobotModules { get; init; } = [];
+    public IReadOnlyList<SparkyNpcRecord> Npcs { get; init; } = [];
+    public IReadOnlyList<SparkyNpcLootTable> NpcLootTables { get; init; } = [];
+    public IReadOnlyList<SparkyNpcLootProfile> NpcLootProfiles { get; init; } = [];
+    public IReadOnlyList<SparkyAcquisitionSource> AcquisitionSources { get; init; } = [];
     public int SkippedRobotCount { get; init; }
+    public int SkippedNpcCount { get; init; }
     public SparkyEntityResolutionRules? EntityResolutionRules { get; init; }
 }
 
@@ -85,11 +90,62 @@ internal sealed class SparkyLocalizedRecipeView
     public FullMaterialsAnswerView? FullMaterialsAnswerView { get; init; }
 }
 
+internal sealed record SparkyNpcRecord(
+    string DefinitionName,
+    IReadOnlyDictionary<int, SparkyLocalizedNpcView> LocalizedViews);
+
+internal sealed record SparkyLocalizedNpcView(string? DisplayName, IReadOnlyList<AnswerStat> Stats);
+
+internal sealed record SparkyNpcLootProfile(
+    string ProfileId,
+    string NpcDefinitionName,
+    string? NpcLootTableId,
+    string? FlockLootTableId,
+    IReadOnlyList<SparkyNpcSpawnRegion> SpawnRegions);
+
+internal sealed record SparkyNpcLootTable(
+    string TableId,
+    string Source,
+    IReadOnlyList<SparkyNpcLootEntry> Entries);
+
+internal sealed record SparkyNpcSpawnRegion(
+    bool IsInterzone,
+    IReadOnlyDictionary<int, SparkyLocalizedNpcSpawnRegionView> LocalizedViews);
+
+internal sealed record SparkyLocalizedNpcSpawnRegionView(string? ZoneName, string? PresenceName);
+
+internal sealed record SparkyNpcLootEntry(
+    string ItemDefinitionName,
+    int MinimumQuantity,
+    int MaximumQuantity,
+    double Probability,
+    bool Damaged,
+    bool IsRepackaged);
+
+internal sealed record SparkyAcquisitionSource(
+    string SourceId,
+    string SourceKind,
+    string? SourceNameKey,
+    string? SourceFallbackKey,
+    string? LocationKey,
+    string? RequirementLabelKey,
+    string? RequirementValue,
+    IReadOnlyList<SparkyAcquisitionEntry> Entries);
+
+internal sealed record SparkyAcquisitionEntry(
+    string ItemDefinitionName,
+    int MinimumQuantity,
+    int MaximumQuantity,
+    double? Probability,
+    IReadOnlyList<SparkyAcquisitionRequirementPart>? RequirementParts = null);
+
+internal sealed record SparkyAcquisitionRequirementPart(string TranslationKey, string Value);
+
 internal static class SparkyKnowledgeBundleValidator
 {
     public static void Validate(SparkyKnowledgeBundle bundle)
     {
-        if (bundle.SchemaVersion is not (1 or 2 or 3 or 4 or SparkyKnowledgeBundle.CurrentSchemaVersion))
+        if (bundle.SchemaVersion is not (1 or 2 or 3 or 4 or 5 or SparkyKnowledgeBundle.CurrentSchemaVersion))
         {
             throw new InvalidDataException($"Unsupported Sparky bundle schema version {bundle.SchemaVersion}.");
         }
@@ -131,7 +187,8 @@ internal static class SparkyKnowledgeBundleValidator
         if (bundle.Languages is null || bundle.Languages.Count == 0 ||
             bundle.Items is null || bundle.ProductionRecipes is null ||
             bundle.KnowledgePassages is null || bundle.SearchIndex?.TokenToPassageIndexes is null ||
-            bundle.Robots is null || bundle.RobotModules is null)
+            bundle.Robots is null || bundle.RobotModules is null ||
+            bundle.Npcs is null || bundle.NpcLootTables is null || bundle.NpcLootProfiles is null || bundle.AcquisitionSources is null)
         {
             throw new InvalidDataException("The Sparky bundle is missing one or more required sections.");
         }
@@ -145,6 +202,11 @@ internal static class SparkyKnowledgeBundleValidator
         if (bundle.SkippedRobotCount < 0)
         {
             throw new InvalidDataException("The Sparky bundle contains an invalid skipped-robot count.");
+        }
+
+        if (bundle.SkippedNpcCount < 0)
+        {
+            throw new InvalidDataException("The Sparky bundle contains an invalid skipped-NPC count.");
         }
 
         var languages = new Dictionary<int, SparkySupportedLanguage>();
@@ -208,6 +270,8 @@ internal static class SparkyKnowledgeBundleValidator
         }
 
         ValidateRobotSections(bundle, languages.Keys);
+        ValidateNpcSections(bundle, languages.Keys);
+        ValidateAcquisitionSections(bundle, languages.Keys);
         ValidateKnowledgeAttributions(bundle);
 
         for (var index = 0; index < bundle.KnowledgePassages.Count; index++)
@@ -269,14 +333,113 @@ internal static class SparkyKnowledgeBundleValidator
             bundle.Items,
             bundle.ProductionRecipes,
             bundle.Robots,
-            bundle.RobotModules);
+            bundle.RobotModules,
+            bundle.Npcs);
         if (expectedAmbiguities.Count != storedAmbiguities.Count ||
             expectedAmbiguities.Where((expected, index) =>
                 expected.LanguageId != storedAmbiguities[index].LanguageId ||
                 !string.Equals(expected.Alias, storedAmbiguities[index].Alias, StringComparison.Ordinal) ||
                 !expected.Definitions.SequenceEqual(storedAmbiguities[index].Definitions, StringComparer.Ordinal)).Any())
         {
-            throw new InvalidDataException("The Sparky bundle alias ambiguity records do not match its localized item, recipe, robot, and module names.");
+            throw new InvalidDataException("The Sparky bundle alias ambiguity records do not match its localized item, recipe, robot, module, and NPC names.");
+        }
+    }
+
+    private static void ValidateNpcSections(SparkyKnowledgeBundle bundle, IEnumerable<int> languageIds)
+    {
+        if (bundle.SchemaVersion < 6)
+        {
+            if (bundle.Npcs.Count != 0 || bundle.NpcLootTables.Count != 0 || bundle.NpcLootProfiles.Count != 0 || bundle.AcquisitionSources.Count != 0)
+                throw new InvalidDataException("Schema 1 through 5 Sparky bundles must not contain NPC or acquisition-source data.");
+            return;
+        }
+
+        var languages = languageIds.ToHashSet();
+        var definitions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SparkyNpcRecord? npc in bundle.Npcs)
+        {
+            if (npc is null || string.IsNullOrWhiteSpace(npc.DefinitionName) ||
+                !definitions.Add(npc.DefinitionName) || npc.LocalizedViews is null ||
+                languages.Any(languageId => !npc.LocalizedViews.ContainsKey(languageId)) ||
+                npc.LocalizedViews.Keys.Any(languageId => !languages.Contains(languageId)))
+                throw new InvalidDataException("The Sparky bundle contains an invalid NPC record or incomplete localized views.");
+
+            foreach (SparkyLocalizedNpcView? view in npc.LocalizedViews.Values)
+            {
+                if (view is null || !IsSafeOptionalPublicText(view.DisplayName, [npc.DefinitionName]) || view.Stats is null)
+                    throw new InvalidDataException($"NPC '{npc.DefinitionName}' contains an invalid localized view.");
+                ValidateStats(view.Stats, $"NPC '{npc.DefinitionName}' stats", [npc.DefinitionName]);
+            }
+        }
+
+        var lootTables = new Dictionary<string, SparkyNpcLootTable>(StringComparer.Ordinal);
+        foreach (SparkyNpcLootTable? table in bundle.NpcLootTables)
+        {
+            if (table is null || string.IsNullOrWhiteSpace(table.TableId) ||
+                !Regex.IsMatch(table.TableId, @"\A[a-zA-Z0-9_-]{1,100}\z") ||
+                !lootTables.TryAdd(table.TableId, table) || table.Source is not ("npc" or "flock") || table.Entries is null)
+                throw new InvalidDataException("The Sparky bundle contains an invalid or duplicate NPC loot table.");
+
+            foreach (SparkyNpcLootEntry? entry in table.Entries)
+            {
+                if (entry is null || string.IsNullOrWhiteSpace(entry.ItemDefinitionName) ||
+                    !bundle.Languages.Any(language => language.Translations.ContainsKey(entry.ItemDefinitionName)) ||
+                    entry.MinimumQuantity < 0 || entry.MaximumQuantity < entry.MinimumQuantity ||
+                    !double.IsFinite(entry.Probability) || entry.Probability is < 0 or > 1)
+                    throw new InvalidDataException($"NPC loot table '{table.TableId}' contains an invalid loot entry.");
+            }
+        }
+
+        var profileIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (SparkyNpcLootProfile? profile in bundle.NpcLootProfiles)
+        {
+            if (profile is null || string.IsNullOrWhiteSpace(profile.ProfileId) || !profileIds.Add(profile.ProfileId) ||
+                !definitions.Contains(profile.NpcDefinitionName) || profile.SpawnRegions is null)
+                throw new InvalidDataException("The Sparky bundle contains an invalid NPC loot profile.");
+
+            if (profile.NpcLootTableId is not null &&
+                (!lootTables.TryGetValue(profile.NpcLootTableId, out SparkyNpcLootTable? npcTable) || npcTable.Source != "npc"))
+                throw new InvalidDataException($"NPC loot profile '{profile.ProfileId}' references a missing or incompatible NPC loot table.");
+            if (profile.FlockLootTableId is not null &&
+                (!lootTables.TryGetValue(profile.FlockLootTableId, out SparkyNpcLootTable? flockTable) || flockTable.Source != "flock"))
+                throw new InvalidDataException($"NPC loot profile '{profile.ProfileId}' references a missing or incompatible flock loot table.");
+        }
+
+        foreach (SparkyNpcSpawnRegion? region in bundle.NpcLootProfiles.SelectMany(profile => profile.SpawnRegions))
+        {
+            if (region is null || region.LocalizedViews is null ||
+                languages.Any(languageId => !region.LocalizedViews.ContainsKey(languageId)) ||
+                region.LocalizedViews.Keys.Any(languageId => !languages.Contains(languageId)) ||
+                region.LocalizedViews.Values.Any(view => view is null ||
+                    !IsSafeOptionalPublicText(view.ZoneName, []) || !IsSafeOptionalPublicText(view.PresenceName, [])))
+                throw new InvalidDataException("The Sparky bundle contains an invalid NPC spawn-region label.");
+        }
+    }
+
+    private static void ValidateAcquisitionSections(SparkyKnowledgeBundle bundle, IEnumerable<int> languageIds)
+    {
+        if (bundle.SchemaVersion < 6)
+            return;
+
+        var sourceIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (SparkyAcquisitionSource? source in bundle.AcquisitionSources)
+        {
+            if (source is null || string.IsNullOrWhiteSpace(source.SourceId) ||
+                !Regex.IsMatch(source.SourceId, @"\A[a-zA-Z0-9_-]{1,100}\z") || !sourceIds.Add(source.SourceId) ||
+                source.SourceKind is not ("mission" or "artifact" or "relic" or "intrusion" or "training" or "item_shop") ||
+                string.IsNullOrWhiteSpace(source.SourceNameKey) && string.IsNullOrWhiteSpace(source.SourceFallbackKey) ||
+                source.Entries is null || (source.RequirementLabelKey is null) != (source.RequirementValue is null))
+                throw new InvalidDataException("The Sparky bundle contains an invalid acquisition source.");
+
+            foreach (SparkyAcquisitionEntry? entry in source.Entries)
+            {
+                if (entry is null || string.IsNullOrWhiteSpace(entry.ItemDefinitionName) ||
+                    !bundle.Languages.Any(language => language.Translations.ContainsKey(entry.ItemDefinitionName)) ||
+                    entry.MinimumQuantity < 0 || entry.MaximumQuantity < entry.MinimumQuantity ||
+                    entry.Probability is double probability && (!double.IsFinite(probability) || probability is < 0 or > 1) ||
+                    entry.RequirementParts?.Any(part => part is null || string.IsNullOrWhiteSpace(part.TranslationKey) || string.IsNullOrWhiteSpace(part.Value)) == true)
+                    throw new InvalidDataException($"Acquisition source '{source.SourceId}' contains an invalid item entry.");
+            }
         }
     }
 
@@ -405,6 +568,7 @@ internal static class SparkyKnowledgeBundleValidator
                 {
                     if (component is null || string.IsNullOrWhiteSpace(component.DefinitionName) ||
                         !componentDefinitions.Contains(component.DefinitionName) || component.SlotCount < 0 ||
+                        bundle.SchemaVersion >= 6 && component.ComponentType is not ("Head" or "Chassis" or "Leg") ||
                         string.IsNullOrWhiteSpace(component.DisplayName) ||
                         !localizedComponentDefinitions.Add(component.DefinitionName) ||
                         !IsSafePublicText(component.DisplayName, [robot.DefinitionName, component.DefinitionName]) ||
@@ -519,7 +683,8 @@ internal static class SparkyAliasCatalog
         IReadOnlyList<WeaponItem> items,
         IReadOnlyList<ProductionRecipe> recipes,
         IReadOnlyList<SparkyRobotRecord>? robots = null,
-        IReadOnlyList<SparkyRobotModuleRecord>? robotModules = null)
+        IReadOnlyList<SparkyRobotModuleRecord>? robotModules = null,
+        IReadOnlyList<SparkyNpcRecord>? npcs = null)
     {
         var ambiguities = new List<SparkyAliasAmbiguity>();
         foreach (var language in languages.OrderBy(language => language.LanguageId))
@@ -550,6 +715,12 @@ internal static class SparkyAliasCatalog
             {
                 module.LocalizedViews.TryGetValue(language.LanguageId, out SparkyLocalizedRobotModuleView? view);
                 Add(view?.DisplayName, module.DefinitionName);
+            }
+
+            foreach (SparkyNpcRecord npc in npcs ?? [])
+            {
+                npc.LocalizedViews.TryGetValue(language.LanguageId, out SparkyLocalizedNpcView? view);
+                Add(view?.DisplayName, npc.DefinitionName);
             }
 
             ambiguities.AddRange(aliases

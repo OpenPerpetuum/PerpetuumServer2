@@ -133,7 +133,7 @@ public sealed class SparkyProfileValidatorTests
     }
 
     private static SparkyProfileDraft Draft() => new(
-        SchemaVersion: 2,
+        SchemaVersion: 3,
         ModelId: "qwen3-4b-instruct",
         MaxAnswerCharacters: 2000,
         MaxCompletionTokens: 700,
@@ -149,5 +149,6 @@ public sealed class SparkyProfileValidatorTests
         ConversationHistoryTurns: 8,
         ConversationHistoryCharacters: 4000,
         AnswerTemperature: 0.2,
-        AnswerTopP: 0.9);
+        AnswerTopP: 0.9,
+        KnowledgeOverlays: []);
 }

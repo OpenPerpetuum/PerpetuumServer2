@@ -126,6 +126,67 @@ public sealed class SparkyTraceEventValidationTests
         Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidEmptyText));
     }
 
+    [Fact]
+    public void Route_and_resolver_diagnostics_are_typed_and_bounded()
+    {
+        var valid = new SparkyTraceEvent(
+            Guid.Parse("10000000-0000-0000-0000-000000000011"),
+            Guid.Parse("20000000-0000-0000-0000-000000000001"),
+            "AI", "interpretation", "completed", new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero)) with
+        {
+            RouteDecision = new SparkyRouteDecisionDiagnostics("route_alias", "literal_alias_match", "T3 sensor amplifier"),
+            ResolverDiagnostics = new SparkyResolverDiagnostics(
+                "robot_stats", "robot", "resolved", null,
+                [new SparkyResolverEntityReference("def_weasel", "Weasel")])
+        };
+
+        var invalidDecisionSource = valid with
+        {
+            RouteDecision = valid.RouteDecision! with { DecisionSource = "player_text" }
+        };
+        var invalidReason = valid with
+        {
+            RouteDecision = valid.RouteDecision! with { ReasonCode = "arbitrary explanation" }
+        };
+        var oversizedAlias = valid with
+        {
+            RouteDecision = valid.RouteDecision! with { MatchedAliasPhrase = new string('a', 81) }
+        };
+        var invalidEntityKind = valid with
+        {
+            ResolverDiagnostics = valid.ResolverDiagnostics! with { EntityKind = "account" }
+        };
+        var invalidOutcome = valid with
+        {
+            ResolverDiagnostics = valid.ResolverDiagnostics! with { OutcomeCode = "maybe" }
+        };
+        var tooManyReferences = valid with
+        {
+            ResolverDiagnostics = valid.ResolverDiagnostics! with
+            {
+                References = Enumerable.Range(0, 9)
+                    .Select(index => new SparkyResolverEntityReference($"def_{index}", $"Robot {index}"))
+                    .ToArray()
+            }
+        };
+        var oversizedCanonicalName = valid with
+        {
+            ResolverDiagnostics = valid.ResolverDiagnostics! with
+            {
+                References = [new SparkyResolverEntityReference(new string('a', 129), "A name")]
+            }
+        };
+
+        Assert.True(SparkyTraceEventValidator.IsValidStoreEvent(valid));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidDecisionSource));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidReason));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(oversizedAlias));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidEntityKind));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(invalidOutcome));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(tooManyReferences));
+        Assert.False(SparkyTraceEventValidator.IsValidStoreEvent(oversizedCanonicalName));
+    }
+
     private static SparkyTraceEventRequest Event(string eventId, string source, string stage, string outcome) => new(
         Guid.Parse(eventId),
         Guid.Parse("20000000-0000-0000-0000-000000000001"),

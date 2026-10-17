@@ -76,6 +76,87 @@ internal static class SparkyAdminEndpoints
         }));
 
         app.MapGet("/admin/api/profiles", () => Results.Json(profileManager.GetSummaries()));
+        app.MapGet("/admin/api/glossary", () => Results.Json(SparkyAdminGlossary.GetEntries()));
+
+        app.MapGet("/admin/api/knowledge", async (HttpContext context) =>
+        {
+            if (!TryReadKnowledgeSearch(context.Request.Query, out var profile, out var request))
+                return Results.Json(new SparkyApiError("invalid_knowledge_query"), statusCode: StatusCodes.Status400BadRequest);
+
+            try
+            {
+                var snapshot = await ResolveKnowledgeSnapshotAsync(profileManager, profile, request.RevisionId, context.RequestAborted)
+                    .ConfigureAwait(false);
+                if (snapshot is null)
+                    return Results.NotFound(new SparkyApiError("knowledge_revision_not_found"));
+
+                var page = SparkyKnowledgeExplorer.Search(snapshot.Bundle, request.Query, request.Kind,
+                    request.LanguageId, request.Offset, request.Limit);
+                return Results.Json(new
+                {
+                    profile = profile.ToString(),
+                    revisionId = snapshot.RevisionId,
+                    bundleVersion = snapshot.BundleVersion,
+                    revisionKind = GetKnowledgeRevisionKind(profileManager, profile, snapshot.RevisionId),
+                    knowledgeOverlays = snapshot.Configuration.KnowledgeOverlays ?? [],
+                    supportedLanguages = snapshot.Bundle.Languages.Select(language => new { languageId = language.LanguageId, name = language.DisplayName }),
+                    page
+                });
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (InvalidDataException)
+            {
+                return Results.Json(new SparkyApiError("invalid_knowledge_query"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("profile_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
+        app.MapGet("/admin/api/knowledge/{recordKind}/{canonicalKey}", async (
+            string recordKind,
+            string canonicalKey,
+            HttpContext context) =>
+        {
+            if (!SparkyKnowledgeExplorer.IsAllowedRecordKind(recordKind) || recordKind == "all" ||
+                !TryReadKnowledgeSelection(context.Request.Query, out var profile, out var revisionId, out var languageId))
+                return Results.Json(new SparkyApiError("invalid_knowledge_query"), statusCode: StatusCodes.Status400BadRequest);
+
+            try
+            {
+                var snapshot = await ResolveKnowledgeSnapshotAsync(profileManager, profile, revisionId, context.RequestAborted)
+                    .ConfigureAwait(false);
+                if (snapshot is null)
+                    return Results.NotFound(new SparkyApiError("knowledge_revision_not_found"));
+                if (languageId is int selectedLanguage && !snapshot.Bundle.Languages.Any(language => language.LanguageId == selectedLanguage))
+                    return Results.Json(new SparkyApiError("invalid_knowledge_query"), statusCode: StatusCodes.Status400BadRequest);
+
+                var record = SparkyKnowledgeExplorer.GetRecord(snapshot.Bundle, recordKind, canonicalKey, languageId);
+                return record is null
+                    ? Results.NotFound(new SparkyApiError("knowledge_record_not_found"))
+                    : Results.Json(new
+                    {
+                        profile = profile.ToString(),
+                        revisionId = snapshot.RevisionId,
+                        bundleVersion = snapshot.BundleVersion,
+                        revisionKind = GetKnowledgeRevisionKind(profileManager, profile, snapshot.RevisionId),
+                        knowledgeOverlays = snapshot.Configuration.KnowledgeOverlays ?? [],
+                        record
+                    });
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("profile_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
 
         app.MapGet("/admin/api/live-knowledge/status", (HttpContext context) =>
         {
@@ -99,7 +180,12 @@ internal static class SparkyAdminEndpoints
                 view.Diagnostics.ContentHash,
                 view.Diagnostics.CaptureAgeMinutes,
                 view.Diagnostics.Freshness,
-                view.Diagnostics.CompletedSeasonCount
+                view.Diagnostics.CompletedSeasonCount,
+                capturedAtUtc = view.State?.Current?.CapturedAtUtc,
+                latestFinalizedAtUtc = view.State?.FinalizedSeasons
+                    .OrderByDescending(record => record.CapturedAtUtc)
+                    .Select(record => (DateTimeOffset?)record.CapturedAtUtc)
+                    .FirstOrDefault()
             });
         });
 
@@ -265,7 +351,14 @@ internal static class SparkyAdminEndpoints
                 }
 
                 var labels = await traceStore.GetFeedbackLabelsAsync(requestId, environment, context.RequestAborted).ConfigureAwait(false);
-                return Results.Json(new { trace, labels });
+                bool contentAvailable = trace.Events.Any(traceEvent =>
+                    traceEvent.Question is not null || traceEvent.Answer is not null ||
+                    traceEvent.SearchQuery is not null || traceEvent.ContextTurns is { Count: > 0 } ||
+                    traceEvent.ContextSummary is not null || traceEvent.SelectedEvidence is { Count: > 0 } ||
+                    traceEvent.RouteDecision?.MatchedAliasPhrase is not null ||
+                    traceEvent.ResolverDiagnostics?.References is { Count: > 0 });
+                SparkyDecisionPath decisionPath = SparkyDecisionPathBuilder.Build(trace, contentAvailable);
+                return Results.Json(new { trace, labels, decisionPath });
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
             {
@@ -485,6 +578,90 @@ internal static class SparkyAdminEndpoints
 
     private static bool TryParseProfile(string value, out SparkyApiProfile profile) =>
         Enum.TryParse(value, ignoreCase: true, out profile) && Enum.IsDefined(profile);
+
+    private static async Task<SparkyProfileSnapshot?> ResolveKnowledgeSnapshotAsync(
+        SparkyProfileManager profileManager,
+        SparkyApiProfile profile,
+        string? requestedRevisionId,
+        CancellationToken cancellationToken)
+    {
+        var summary = profileManager.GetSummaries().Single(candidate => candidate.Profile == profile.ToString());
+        if (!summary.Enabled)
+            return null;
+
+        string? revisionId = requestedRevisionId ?? summary.ActiveRevisionId ?? summary.DraftRevisionId;
+        return string.IsNullOrWhiteSpace(revisionId)
+            ? null
+            : await profileManager.GetRevisionSnapshotAsync(profile, revisionId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string GetKnowledgeRevisionKind(SparkyProfileManager profileManager, SparkyApiProfile profile, string revisionId)
+    {
+        var summary = profileManager.GetSummaries().Single(candidate => candidate.Profile == profile.ToString());
+        return revisionId == summary.DraftRevisionId ? "draft" :
+            revisionId == summary.ActiveRevisionId ? "active" : "historical";
+    }
+
+    private static bool TryReadKnowledgeSelection(
+        IQueryCollection values,
+        out SparkyApiProfile profile,
+        out string? revisionId,
+        out int? languageId)
+    {
+        profile = SparkyApiProfile.Dev;
+        revisionId = null;
+        languageId = null;
+        if (!TryReadEnvironment(values, out profile))
+            return false;
+        if (values.TryGetValue("revisionId", out var rawRevision))
+        {
+            revisionId = rawRevision.ToString();
+            if (revisionId.Length is < 1 or > 128 || revisionId.Any(char.IsControl) || revisionId != revisionId.Trim())
+                return false;
+        }
+        if (values.TryGetValue("languageId", out var rawLanguage))
+        {
+            if (!int.TryParse(rawLanguage.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out int parsedLanguage))
+                return false;
+            languageId = parsedLanguage;
+        }
+        return true;
+    }
+
+    private static bool TryReadKnowledgeSearch(
+        IQueryCollection values,
+        out SparkyApiProfile profile,
+        out SparkyKnowledgeSearchRequest request)
+    {
+        request = new SparkyKnowledgeSearchRequest("", "all", null, 0, 50, null);
+        if (!TryReadKnowledgeSelection(values, out profile, out var revisionId, out var languageId))
+            return false;
+
+        string query = values.TryGetValue("query", out var rawQuery) ? rawQuery.ToString() : string.Empty;
+        string rawKind = values.TryGetValue("kind", out var rawKindValue) ? rawKindValue.ToString() : "all";
+        string? kind = new[] { "all", "item", "recipe", "robot", "robotModule", "npc", "npcLoot", "acquisitionSource", "passage", "dictionary" }
+            .FirstOrDefault(candidate => string.Equals(candidate, rawKind, StringComparison.OrdinalIgnoreCase));
+        int offset = 0;
+        int limit = 50;
+        if (query.Length > SparkyKnowledgeExplorer.MaximumQueryCharacters || kind is null ||
+            (values.TryGetValue("offset", out var rawOffset) &&
+             !int.TryParse(rawOffset.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out offset)) ||
+            (values.TryGetValue("limit", out var rawLimit) &&
+             !int.TryParse(rawLimit.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out limit)) ||
+            offset is < 0 or > SparkyKnowledgeExplorer.MaximumOffset || limit is < 1 or > SparkyKnowledgeExplorer.MaximumPageSize)
+            return false;
+
+        request = new SparkyKnowledgeSearchRequest(query, kind, languageId, offset, limit, revisionId);
+        return true;
+    }
+
+    private sealed record SparkyKnowledgeSearchRequest(
+        string Query,
+        string Kind,
+        int? LanguageId,
+        int Offset,
+        int Limit,
+        string? RevisionId);
 
     private static IResult ToOperationResult(SparkyProfileOperationResult result)
     {

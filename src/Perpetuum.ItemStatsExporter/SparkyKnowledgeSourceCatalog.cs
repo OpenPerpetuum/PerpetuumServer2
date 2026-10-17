@@ -13,7 +13,11 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
         {
             ["opwiki-faq"] = ("mechanics", "content/features/faq.md"),
             ["opwiki-lore"] = ("lore", "content/features/lore.md"),
-            ["opwiki-combat"] = ("mechanics", "content/features/combat.md")
+            ["opwiki-combat"] = ("mechanics", "content/features/combat.md"),
+            ["opwiki-movement"] = ("mechanics", "content/features/movement.md"),
+            ["opwiki-gathering"] = ("mechanics", "content/features/gathering.md"),
+            ["opwiki-missions"] = ("mechanics", "content/features/missions.md"),
+            ["opwiki-market"] = ("mechanics", "content/features/market.md")
         };
     private static readonly IReadOnlyDictionary<int, string> ApprovedOpWikiLocales = new Dictionary<int, string>
     {
@@ -118,7 +122,7 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
                 localizedContentPaths = ParseLocalizedContentPaths(localizedElement, id);
                 if (!IsApprovedOpWikiArticle(id, category, contentPath, localizedContentPaths))
                 {
-                    throw new InvalidDataException($"The Sparky OPWiki source '{id}' is outside the reviewed FAQ, Lore, and Combat page/locale allowlist.");
+                    throw new InvalidDataException($"The Sparky OPWiki source '{id}' is outside the reviewed FAQ, Lore, Combat, Movement, Gathering, Missions, and Market page/locale allowlist.");
                 }
 
                 opWikiSource = true;

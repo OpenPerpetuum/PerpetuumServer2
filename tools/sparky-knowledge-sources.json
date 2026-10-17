@@ -25,6 +25,17 @@
       ]
     },
     {
+      "id": "rift-and-teleport-anomalies",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/rifts-and-teleport-anomalies.md",
+      "sourcePaths": [
+        "src/Perpetuum/Services/RiftSystem/Rift.cs",
+        "src/Perpetuum/Services/RiftSystem/RiftManager.cs",
+        "src/Perpetuum/Services/RiftSystem/ZoneRiftConfigs.cs"
+      ]
+    },
+    {
       "id": "lore-archer-and-weasel",
       "category": "lore",
       "contentRoot": "lore",
@@ -141,6 +152,66 @@
         "2": "content/de/features/combat.md",
         "3": "content/pt/features/combat.md",
         "4": "content/ru/features/combat.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-movement",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/movement.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/movement.md",
+        "3": "content/pt/features/movement.md",
+        "4": "content/ru/features/movement.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-gathering",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/gathering.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/gathering.md",
+        "3": "content/pt/features/gathering.md",
+        "4": "content/ru/features/gathering.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-missions",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/missions.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/missions.md",
+        "3": "content/pt/features/missions.md",
+        "4": "content/ru/features/missions.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-market",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/market.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/market.md",
+        "3": "content/pt/features/market.md",
+        "4": "content/ru/features/market.md"
       },
       "authority": "opwiki",
       "licenseId": "Apache-2.0",

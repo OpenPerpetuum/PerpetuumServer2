@@ -25,7 +25,8 @@ internal static class SparkyRobotLookup
         SparkyKnowledgeBundle bundle,
         int languageId,
         string? contextItem,
-        SparkyRobotQuestionFocus focus)
+        SparkyRobotQuestionFocus focus,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         if (!Enum.IsDefined(focus) || !bundle.Languages.Any(language => language.LanguageId == languageId))
         {
@@ -47,12 +48,12 @@ internal static class SparkyRobotLookup
         List<RobotMatch> robotMatches;
         if (HasTierAwareCatalog(bundle) && focus != SparkyRobotQuestionFocus.CompareStats)
         {
-            tieredRobotResolution = ResolveTierAwareRobots(question, englishSearchQuery, bundle, languageId);
-            robotMatches = FindTieredRobotMatches(tieredRobotResolution, queries, bundle, languageId);
+            tieredRobotResolution = ResolveTierAwareRobots(question, englishSearchQuery, bundle, languageId, knowledgeOverlays);
+            robotMatches = FindTieredRobotMatches(tieredRobotResolution, queries, bundle, languageId, knowledgeOverlays);
         }
         else
         {
-            robotMatches = FindRobotMatches(queries, bundle, languageId);
+            robotMatches = FindRobotMatches(queries, bundle, languageId, knowledgeOverlays);
         }
 
         if (focus == SparkyRobotQuestionFocus.CompareStats)
@@ -68,12 +69,12 @@ internal static class SparkyRobotLookup
         }
         else if (HasTierAwareCatalog(bundle))
         {
-            tieredModuleResolution = ResolveTierAwareModules(question, englishSearchQuery, bundle, languageId, robotMatches);
-            moduleMatches = FindTieredModuleMatches(tieredModuleResolution, queries, bundle, languageId);
+            tieredModuleResolution = ResolveTierAwareModules(question, englishSearchQuery, bundle, languageId, robotMatches, knowledgeOverlays);
+            moduleMatches = FindTieredModuleMatches(tieredModuleResolution, queries, bundle, languageId, knowledgeOverlays);
         }
         else
         {
-            moduleMatches = FindModuleMatches(queries, bundle, languageId);
+            moduleMatches = FindModuleMatches(queries, bundle, languageId, knowledgeOverlays);
         }
 
         if (tieredRobotResolution?.Status is "ambiguous" or "conflicting_tiers")
@@ -142,10 +143,22 @@ internal static class SparkyRobotLookup
             .FirstOrDefault();
         if (ambiguity is not null)
         {
-            string[] ambiguousCandidates = GetPublicCandidateNames(bundle, ambiguity.Definitions, languageId);
-            return ambiguousCandidates.Length > 1
-                ? new SparkyRobotLookupResult("ambiguous", null, ambiguousCandidates)
-                : NotFound();
+            string[] robotDefinitions = ambiguity.Definitions
+                .Where(definition => bundle.Robots.Any(robot =>
+                    string.Equals(robot.DefinitionName, definition, StringComparison.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (robotDefinitions.Length > 1)
+            {
+                string[] ambiguousCandidates = GetPublicCandidateNames(bundle, robotDefinitions, languageId);
+                return new SparkyRobotLookupResult("ambiguous", null, ambiguousCandidates);
+            }
+
+            // The shared alias index spans items, robots, modules, and NPCs. A single
+            // matching robot remains resolvable even when another domain reuses its name.
+            if (robotDefinitions.Length == 0 ||
+                !string.Equals(robotDefinitions[0], selectedRobot.Record.DefinitionName, StringComparison.OrdinalIgnoreCase))
+                return NotFound();
         }
 
         if (focus == SparkyRobotQuestionFocus.ModuleCompatibility && selectedModule is null)
@@ -184,21 +197,23 @@ internal static class SparkyRobotLookup
         string question,
         string? englishSearchQuery,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         if (!bundle.Languages.Any(language => language.LanguageId == languageId))
         {
             return false;
         }
 
-        return FindMentionedRobots(question, englishSearchQuery, bundle, languageId).Count > 0;
+        return FindMentionedRobots(question, englishSearchQuery, bundle, languageId, knowledgeOverlays).Count > 0;
     }
 
     public static IReadOnlyList<SparkyRobotRecord> FindMentionedRobots(
         string question,
         string? englishSearchQuery,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         string[] queries = new[] { question, englishSearchQuery }
             .Where(value => !string.IsNullOrWhiteSpace(value))
@@ -206,14 +221,14 @@ internal static class SparkyRobotLookup
             .Where(value => value.Length > 0)
             .Distinct(StringComparer.Ordinal)
             .ToArray();
-        List<RobotMatch> nameMatches = FindRobotMatches(queries, bundle, languageId);
+        List<RobotMatch> nameMatches = FindRobotMatches(queries, bundle, languageId, knowledgeOverlays);
         if (!HasTierAwareCatalog(bundle) || nameMatches.Count == 0)
         {
             return nameMatches.Select(match => match.Record).ToArray();
         }
 
         SparkyEntityResolutionResult resolution = ResolveTierAwareRobots(
-            question, englishSearchQuery, bundle, languageId);
+            question, englishSearchQuery, bundle, languageId, knowledgeOverlays);
         return resolution.Status switch
         {
             "found" when resolution.DefinitionName is not null => bundle.Robots
@@ -490,12 +505,17 @@ internal static class SparkyRobotLookup
 
         if (focus is SparkyRobotQuestionFocus.Components or SparkyRobotQuestionFocus.General)
         {
+            string? requestedComponentType = SparkyRobotIntentResolver.GetRequestedComponentType(
+                string.Join(' ', queries), null);
             components = view.Components
+                .Where(component => requestedComponentType is null ||
+                    string.Equals(component.ComponentType, requestedComponentType, StringComparison.OrdinalIgnoreCase))
                 .Select(component => new SparkyRobotComponentFact(
                     component.DisplayName,
                     focus == SparkyRobotQuestionFocus.Components ? ToStatFacts(component.Stats) : [],
                     component.SlotCount,
-                    []))
+                    [],
+                    component.ComponentType))
                 .ToArray();
         }
 
@@ -527,7 +547,8 @@ internal static class SparkyRobotLookup
                         component!.DisplayName,
                         [],
                         component.SlotCount,
-                        relation.EligibleSlots);
+                        relation.EligibleSlots,
+                        component.ComponentType);
                 })
                 .ToArray();
             moduleFact = new SparkyRobotModuleFact(
@@ -582,7 +603,8 @@ internal static class SparkyRobotLookup
     private static List<RobotMatch> FindRobotMatches(
         IReadOnlyList<string> queries,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         var matches = new List<RobotMatch>();
         foreach (SparkyRobotRecord robot in bundle.Robots)
@@ -590,6 +612,8 @@ internal static class SparkyRobotLookup
             var aliases = new HashSet<string>(StringComparer.Ordinal);
             AddAlias(GetRobotView(robot, languageId)?.DisplayName, aliases);
             AddAlias(GetRobotView(robot, 0)?.DisplayName, aliases);
+            foreach (string alias in SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robot", robot.DefinitionName, languageId))
+                AddAlias(alias, aliases);
             string[] matched = aliases.Where(alias => queries.Any(query => ContainsPhrase(query, alias))).ToArray();
             if (matched.Length > 0)
             {
@@ -621,7 +645,8 @@ internal static class SparkyRobotLookup
         string question,
         string? englishSearchQuery,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         SparkyEntityCandidate[] candidates = bundle.Robots
             .Where(robot => robot.TierMetadata is not null)
@@ -630,7 +655,8 @@ internal static class SparkyRobotLookup
                 DefinitionName = robot.DefinitionName,
                 EntityKind = SparkyEntityKind.Robot,
                 TierMetadata = robot.TierMetadata!,
-                PublicAliases = GetRobotPublicAliases(robot, languageId),
+                PublicAliases = GetRobotPublicAliases(robot, languageId)
+                    .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robot", robot.DefinitionName, languageId)).ToArray(),
                 IsCalibrationTemplate = false
             })
             .Where(candidate => candidate.PublicAliases.Count > 0)
@@ -651,7 +677,8 @@ internal static class SparkyRobotLookup
         string? englishSearchQuery,
         SparkyKnowledgeBundle bundle,
         int languageId,
-        IReadOnlyList<RobotMatch> robotMatches)
+        IReadOnlyList<RobotMatch> robotMatches,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         SparkyEntityCandidate[] candidates = bundle.RobotModules
             .Where(module => module.TierMetadata is not null)
@@ -660,7 +687,8 @@ internal static class SparkyRobotLookup
                 DefinitionName = module.DefinitionName,
                 EntityKind = SparkyEntityKind.Item,
                 TierMetadata = module.TierMetadata!,
-                PublicAliases = GetModulePublicAliases(module, languageId),
+                PublicAliases = GetModulePublicAliases(module, languageId)
+                    .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robotModule", module.DefinitionName, languageId)).ToArray(),
                 IsCalibrationTemplate = module.DefinitionName.EndsWith(
                     bundle.EntityResolutionRules!.CalibrationTemplate.Suffix,
                     StringComparison.OrdinalIgnoreCase)
@@ -718,7 +746,8 @@ internal static class SparkyRobotLookup
         SparkyEntityResolutionResult resolution,
         IReadOnlyList<string> queries,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         return resolution.CandidateDefinitionNames
             .Select(definition => bundle.Robots.FirstOrDefault(robot =>
@@ -726,6 +755,7 @@ internal static class SparkyRobotLookup
             .Where(robot => robot is not null)
             .Cast<SparkyRobotRecord>()
             .Select(robot => new RobotMatch(robot, GetRobotPublicAliases(robot, languageId)
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robot", robot.DefinitionName, languageId))
                 .Where(alias => queries.Any(query => ContainsPhrase(query, Normalize(alias))))
                 .Select(Normalize)
                 .ToHashSet(StringComparer.Ordinal)))
@@ -736,7 +766,8 @@ internal static class SparkyRobotLookup
         SparkyEntityResolutionResult resolution,
         IReadOnlyList<string> queries,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         return resolution.CandidateDefinitionNames
             .Select(definition => bundle.RobotModules.FirstOrDefault(module =>
@@ -744,6 +775,7 @@ internal static class SparkyRobotLookup
             .Where(module => module is not null)
             .Cast<SparkyRobotModuleRecord>()
             .Select(module => new ModuleMatch(module, GetModulePublicAliases(module, languageId)
+                .Concat(SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robotModule", module.DefinitionName, languageId))
                 .Where(alias => queries.Any(query => ContainsPhrase(query, Normalize(alias))))
                 .Select(Normalize)
                 .ToHashSet(StringComparer.Ordinal)))
@@ -769,7 +801,8 @@ internal static class SparkyRobotLookup
     private static List<ModuleMatch> FindModuleMatches(
         IReadOnlyList<string> queries,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         var matches = new List<ModuleMatch>();
         foreach (SparkyRobotModuleRecord module in bundle.RobotModules)
@@ -777,6 +810,8 @@ internal static class SparkyRobotLookup
             var aliases = new HashSet<string>(StringComparer.Ordinal);
             AddAlias(GetModuleView(module, languageId)?.DisplayName, aliases);
             AddAlias(GetModuleView(module, 0)?.DisplayName, aliases);
+            foreach (string alias in SparkyKnowledgeOverlayProjector.GetAliases(knowledgeOverlays, "robotModule", module.DefinitionName, languageId))
+                AddAlias(alias, aliases);
             string[] matched = aliases.Where(alias => queries.Any(query => ContainsPhrase(query, alias))).ToArray();
             if (matched.Length > 0)
             {

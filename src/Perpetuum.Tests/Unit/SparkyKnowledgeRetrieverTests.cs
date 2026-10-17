@@ -90,6 +90,22 @@ public sealed class SparkyKnowledgeRetrieverTests
         Assert.DoesNotContain(result, passage => passage.SourceId == "opwiki-faq-l4");
     }
 
+    [Fact]
+    public void Searches_only_the_profile_curated_passage_overlay_when_bundle_has_no_matching_evidence()
+    {
+        var overlay = new SparkyKnowledgeOverlay(
+            "panel-lore-note", "curated_passage", 0, null, null, null,
+            "lore", "Nia established the northern relay during the campaign.", "verified against archived campaign notes");
+        var retriever = new SparkyKnowledgeRetriever(Bundle([]), [overlay]);
+
+        IReadOnlyList<SparkyKnowledgePassage> result = Search(retriever, "Nia northern relay", 0);
+
+        var passage = Assert.Single(result);
+        Assert.Equal("panel-overlay-panel-lore-note", passage.SourceId);
+        Assert.Equal("lore", passage.SourceCategory);
+        Assert.Equal("Nia established the northern relay during the campaign.", passage.Text);
+    }
+
     private static IReadOnlyList<SparkyKnowledgePassage> Search(
         SparkyKnowledgeRetriever retriever,
         string query,

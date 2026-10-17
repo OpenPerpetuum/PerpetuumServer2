@@ -118,6 +118,42 @@ public sealed class SparkyProfileManagerTests
     }
 
     [Fact]
+    public async Task Knowledge_overlay_survives_restart_and_reaches_Live_only_after_explicit_promotion()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var temp = new TemporaryDirectory();
+        using var certificate = CreateCertificate();
+        var bundle = BundleWithEnglish("bundle-1234567890abcdef");
+        var catalog = new FakeCatalog(bundle);
+        var store = new SparkyTraceStore(Path.Combine(temp.Path, "overlay-traces.db"));
+        using var options = Options(temp.Path, certificate, liveToken: "sparky-live-token-that-is-distinct-and-long-enough");
+        var manager = new SparkyProfileManager(store, catalog, options, bundle);
+        await manager.InitializeAsync(cancellationToken);
+
+        var originalDev = Assert.IsType<SparkyProfileSnapshot>(GetSnapshot(manager, SparkyApiProfile.Dev));
+        var overlay = new SparkyKnowledgeOverlay(
+            "reviewed-lore-note", "curated_passage", 0, null, null, null,
+            "lore", "The relay was opened during the northern campaign.", "verified against archived mission records");
+        var saved = await manager.SaveDraftAsync(
+            SparkyApiProfile.Dev,
+            originalDev.Configuration with { KnowledgeOverlays = [overlay] },
+            "add reviewed lore clarification",
+            cancellationToken);
+
+        Assert.True(saved.Success);
+        Assert.Empty(originalDev.Configuration.KnowledgeOverlays!);
+        Assert.Empty(GetSnapshot(manager, SparkyApiProfile.Dev)!.Configuration.KnowledgeOverlays!);
+        Assert.True((await manager.ActivateAsync(SparkyApiProfile.Dev, saved.RevisionId!, "reviewed in Dev", cancellationToken)).Success);
+        Assert.True((await manager.PromoteDevToLiveAsync(saved.RevisionId!, "promote reviewed overlay", cancellationToken)).Success);
+
+        var restarted = new SparkyProfileManager(store, catalog, options, bundle);
+        await restarted.InitializeAsync(cancellationToken);
+
+        Assert.Equal("reviewed-lore-note", Assert.Single(GetSnapshot(restarted, SparkyApiProfile.Dev)!.Configuration.KnowledgeOverlays!).OverlayId);
+        Assert.Equal("reviewed-lore-note", Assert.Single(GetSnapshot(restarted, SparkyApiProfile.Live)!.Configuration.KnowledgeOverlays!).OverlayId);
+    }
+
+    [Fact]
     public async Task Disabled_Live_retention_uses_its_last_active_policy_or_defaults()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
@@ -217,7 +253,8 @@ public sealed class SparkyProfileManagerTests
         await manager.InitializeAsync(cancellationToken);
 
         var migrated = Assert.IsType<SparkyProfileSnapshot>(GetSnapshot(manager, SparkyApiProfile.Dev));
-        Assert.Equal(2, migrated.Configuration.SchemaVersion);
+        Assert.Equal(3, migrated.Configuration.SchemaVersion);
+        Assert.Empty(migrated.Configuration.KnowledgeOverlays!);
         Assert.Equal(8, migrated.Configuration.ConversationHistoryTurns);
         Assert.Equal(4000, migrated.Configuration.ConversationHistoryCharacters);
         Assert.Equal(0.2, migrated.Configuration.AnswerTemperature);
@@ -292,6 +329,13 @@ public sealed class SparkyProfileManagerTests
         new SparkyBundleManifest(version, "revision", DateTimeOffset.UtcNow,
             new Dictionary<int, string>(), new Dictionary<string, string>()),
         [], [], [], [], new SparkySearchIndex(new Dictionary<string, IReadOnlyList<int>>(), []));
+
+    private static SparkyKnowledgeBundle BundleWithEnglish(string version) => new(
+        SparkyKnowledgeBundle.CurrentSchemaVersion,
+        new SparkyBundleManifest(version, "revision", DateTimeOffset.UtcNow,
+            new Dictionary<int, string> { [0] = "english-hash" }, new Dictionary<string, string>()),
+        [new SparkySupportedLanguage(0, "English", "english-hash", new Dictionary<string, string>())],
+        [], [], [], new SparkySearchIndex(new Dictionary<string, IReadOnlyList<int>>(), []));
 
     private static SparkyServiceOptions Options(string root, X509Certificate2 certificate, string? liveToken) => new(
         Path.Combine(root, "legacy.json"), new Uri("https://127.0.0.1:5080"), certificate,

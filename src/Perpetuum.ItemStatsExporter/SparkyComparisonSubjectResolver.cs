@@ -24,7 +24,8 @@ internal static class SparkyComparisonSubjectResolver
         string? englishSearchQuery,
         IReadOnlyList<SparkyConversationTurn> contextTurns,
         SparkyKnowledgeBundle bundle,
-        int languageId)
+        int languageId,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         if (!intent.IsComparison)
         {
@@ -32,7 +33,7 @@ internal static class SparkyComparisonSubjectResolver
         }
 
         var subjects = new List<SparkyComparisonSubject>();
-        AddMatches(subjects, question, intent.IsContextual ? null : englishSearchQuery, bundle, languageId, "current_question");
+        AddMatches(subjects, question, intent.IsContextual ? null : englishSearchQuery, bundle, languageId, "current_question", knowledgeOverlays);
 
         foreach (string reference in intent.SubjectReferences)
         {
@@ -40,7 +41,7 @@ internal static class SparkyComparisonSubjectResolver
             string referenceSource = referencedInCurrentQuestion || !intent.IsContextual
                 ? "current_question"
                 : "conversation_context";
-            AddMatches(subjects, reference, reference, bundle, languageId, referenceSource);
+            AddMatches(subjects, reference, reference, bundle, languageId, referenceSource, knowledgeOverlays);
         }
 
         if (intent.IsContextual && subjects.Count < 2)
@@ -52,7 +53,7 @@ internal static class SparkyComparisonSubjectResolver
                     continue;
                 }
 
-                AddMatches(subjects, turn.Content, null, bundle, languageId, "conversation_context");
+                AddMatches(subjects, turn.Content, null, bundle, languageId, "conversation_context", knowledgeOverlays);
             }
         }
 
@@ -91,7 +92,8 @@ internal static class SparkyComparisonSubjectResolver
         string? englishSearchQuery,
         SparkyKnowledgeBundle bundle,
         int languageId,
-        string referenceSource)
+        string referenceSource,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -99,7 +101,7 @@ internal static class SparkyComparisonSubjectResolver
         }
 
         foreach (SparkyRobotRecord robot in SparkyRobotLookup.FindMentionedRobots(
-                     text, englishSearchQuery, bundle, languageId))
+                     text, englishSearchQuery, bundle, languageId, knowledgeOverlays))
         {
             string? displayName = GetRobotDisplayName(robot, languageId);
             if (!string.IsNullOrWhiteSpace(displayName))
@@ -109,11 +111,22 @@ internal static class SparkyComparisonSubjectResolver
             }
         }
 
+        foreach (SparkyNpcRecord npc in SparkyNpcLookup.FindMentionedNpcs(text, englishSearchQuery, bundle, languageId, knowledgeOverlays))
+        {
+            string? displayName = SparkyNpcLookup.GetDisplayName(npc, languageId);
+            if (!string.IsNullOrWhiteSpace(displayName))
+            {
+                subjects.Add(new SparkyComparisonSubject(
+                    "Npc", npc.DefinitionName, displayName, referenceSource));
+            }
+        }
+
         ItemStatsLookupResponse itemResponse = ItemStatsLookup.Resolve(
             text,
             bundle,
             languageId,
-            englishFollowUpQuery: englishSearchQuery);
+            englishFollowUpQuery: englishSearchQuery,
+            knowledgeOverlays: knowledgeOverlays);
         if (itemResponse.Status == "found" && itemResponse.Item is { } item)
         {
             subjects.Add(new SparkyComparisonSubject(

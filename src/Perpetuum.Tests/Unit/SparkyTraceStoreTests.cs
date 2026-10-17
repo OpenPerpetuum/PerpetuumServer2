@@ -127,6 +127,57 @@ public sealed class SparkyTraceStoreTests
     }
 
     [Fact]
+    public async Task Route_reason_metadata_survives_capture_off_and_content_expiration()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var temp = new TemporaryDirectory();
+        var store = new SparkyTraceStore(Path.Combine(temp.Path, "decision-diagnostics.db"));
+        Guid requestId = Guid.Parse("20000000-0000-0000-0000-000000000040");
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var captured = Event("10000000-0000-0000-0000-000000000040", requestId.ToString(), "interpretation", "completed") with
+        {
+            RecordedAtUtc = now.AddDays(-31),
+            RouteDecision = new SparkyRouteDecisionDiagnostics("route_alias", "literal_alias_match", "T3 sensor amplifier"),
+            ResolverDiagnostics = new SparkyResolverDiagnostics(
+                "item_stats", "item", "resolved", null,
+                [new SparkyResolverEntityReference("def_t3_sensor_amplifier", "T3 Sensor Amplifier")])
+        };
+        var uncaptured = captured with
+        {
+            EventId = Guid.Parse("10000000-0000-0000-0000-000000000041"),
+            RecordedAtUtc = now,
+            RouteDecision = captured.RouteDecision with { ReasonCode = "model_interpretation" },
+            ResolverDiagnostics = captured.ResolverDiagnostics with { OutcomeCode = "not_found" }
+        };
+
+        await store.AppendAsync(captured, SparkyApiProfile.Dev, captureContent: true, cancellationToken);
+        await store.AppendAsync(uncaptured, SparkyApiProfile.Dev, captureContent: false, cancellationToken);
+        var beforeRetention = (await store.GetTraceAsync(requestId, SparkyApiProfile.Dev, cancellationToken))!;
+        var capturedBefore = beforeRetention.Events.Single(item => item.EventId == captured.EventId);
+        var uncapturedBefore = beforeRetention.Events.Single(item => item.EventId == uncaptured.EventId);
+        Assert.Equal("T3 sensor amplifier", capturedBefore.RouteDecision!.MatchedAliasPhrase);
+        Assert.Equal("def_t3_sensor_amplifier", capturedBefore.ResolverDiagnostics!.References![0].CanonicalName);
+        Assert.Equal("model_interpretation", uncapturedBefore.RouteDecision!.ReasonCode);
+        Assert.Null(uncapturedBefore.RouteDecision.MatchedAliasPhrase);
+        Assert.Null(uncapturedBefore.ResolverDiagnostics.References);
+
+        var contentRetention = await store.ApplyRetentionAsync(
+            TimeSpan.FromDays(30), TimeSpan.FromDays(90), now, cancellationToken);
+        var afterContentRetention = (await store.GetTraceAsync(requestId, SparkyApiProfile.Dev, cancellationToken))!;
+        var expiredContent = afterContentRetention.Events.Single(item => item.EventId == captured.EventId);
+        Assert.Equal(1, contentRetention.ContentRowsCleared);
+        Assert.Equal("literal_alias_match", expiredContent.RouteDecision!.ReasonCode);
+        Assert.Null(expiredContent.RouteDecision.MatchedAliasPhrase);
+        Assert.Equal("resolved", expiredContent.ResolverDiagnostics!.OutcomeCode);
+        Assert.Null(expiredContent.ResolverDiagnostics.References);
+
+        var metadataRetention = await store.ApplyRetentionAsync(
+            TimeSpan.FromDays(30), TimeSpan.FromDays(90), now.AddDays(91), cancellationToken);
+        Assert.Equal(2, metadataRetention.MetadataRowsDeleted);
+        Assert.Null(await store.GetTraceAsync(requestId, SparkyApiProfile.Dev, cancellationToken));
+    }
+
+    [Fact]
     public async Task Existing_trace_database_reads_legacy_evaluation_question_as_one_turn()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

@@ -10,6 +10,9 @@ internal static partial class SparkyTraceEventValidator
     public const int MaxBatchCount = 100;
     public const int MaxBodyBytes = 64 * 1024;
     public const int MaxDetailCodeCharacters = 64;
+    public const int MaxRouteAliasPhraseCharacters = 80;
+    public const int MaxResolverReferences = 8;
+    public const int MaxResolverCanonicalNameCharacters = 128;
 
     private static readonly HashSet<string> ExternalSources = new(StringComparer.Ordinal)
     {
@@ -51,6 +54,69 @@ internal static partial class SparkyTraceEventValidator
         "failed",
         "completed",
         "trace_gap"
+    };
+
+    private static readonly HashSet<string> RouteDecisionSources = new(StringComparer.Ordinal)
+    {
+        "model",
+        "fallback",
+        "route_alias",
+        "context_follow_up",
+        "scope_policy"
+    };
+
+    private static readonly HashSet<string> RouteDecisionReasons = new(StringComparer.Ordinal)
+    {
+        "model_interpretation",
+        "deterministic_fallback",
+        "literal_alias_match",
+        "context_follow_up",
+        "scope_policy_override",
+        "excluded_alias_phrase"
+    };
+
+    private static readonly HashSet<string> ResolverOperations = new(StringComparer.Ordinal)
+    {
+        "item_stats",
+        "item_recipe",
+        "robot_stats",
+        "robot_bonus",
+        "robot_fit",
+        "npc_stats",
+        "npc_loot",
+        "npc_comparison",
+        "item_origin",
+        "knowledge_retrieval",
+        "lore_search",
+        "season_lookup",
+        "comparison"
+    };
+
+    private static readonly HashSet<string> ResolverEntityKinds = new(StringComparer.Ordinal)
+    {
+        "item",
+        "robot",
+        "robotModule",
+        "npc",
+        "passage",
+        "season",
+        "none"
+    };
+
+    private static readonly HashSet<string> ResolverOutcomes = new(StringComparer.Ordinal)
+    {
+        "resolved",
+        "not_found",
+        "ambiguous",
+        "unsupported",
+        "missing_evidence",
+        "unavailable",
+        "not_run"
+    };
+
+    private static readonly HashSet<string> ResolverCapabilities = new(StringComparer.Ordinal)
+    {
+        "npc_item_family_ranking_unsupported"
     };
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -145,7 +211,9 @@ internal static partial class SparkyTraceEventValidator
         IsContentTextValid(traceEvent.ContextSummary, SparkyApiRequest.MaximumSummaryCharacters) &&
         IsPendingClarificationValid(traceEvent.PendingClarification) &&
         IsComparisonDiagnosticsValid(traceEvent.ComparisonDiagnostics) &&
-        IsSelectedEvidenceValid(traceEvent.SelectedEvidence);
+        IsSelectedEvidenceValid(traceEvent.SelectedEvidence) &&
+        IsRouteDecisionValid(traceEvent.RouteDecision) &&
+        IsResolverDiagnosticsValid(traceEvent.ResolverDiagnostics);
 
     internal static bool IsAllowedSource(string source, bool allowAiSource) =>
         ExternalSources.Contains(source) || allowAiSource && source == "AI";
@@ -319,6 +387,44 @@ internal static partial class SparkyTraceEventValidator
         }
 
         return evidence.Sum(item => item.Text.Length) <= 8000;
+    }
+
+    private static bool IsRouteDecisionValid(SparkyRouteDecisionDiagnostics? diagnostics) =>
+        diagnostics is null ||
+        RouteDecisionSources.Contains(diagnostics.DecisionSource) &&
+        RouteDecisionReasons.Contains(diagnostics.ReasonCode) &&
+        (diagnostics.MatchedAliasPhrase is null ||
+            !string.IsNullOrWhiteSpace(diagnostics.MatchedAliasPhrase) &&
+            IsOptionalTextValid(diagnostics.MatchedAliasPhrase, MaxRouteAliasPhraseCharacters));
+
+    private static bool IsResolverDiagnosticsValid(SparkyResolverDiagnostics? diagnostics)
+    {
+        if (diagnostics is null)
+            return true;
+        if (!ResolverOperations.Contains(diagnostics.Operation) ||
+            !ResolverEntityKinds.Contains(diagnostics.EntityKind) ||
+            !ResolverOutcomes.Contains(diagnostics.OutcomeCode) ||
+            diagnostics.CapabilityCode is not null && !ResolverCapabilities.Contains(diagnostics.CapabilityCode) ||
+            diagnostics.References is { Count: > MaxResolverReferences })
+        {
+            return false;
+        }
+
+        if (diagnostics.References is null)
+            return true;
+
+        if (diagnostics.References.Any(reference => reference is null ||
+                string.IsNullOrWhiteSpace(reference.CanonicalName) ||
+                !IsOptionalTextValid(reference.CanonicalName, MaxResolverCanonicalNameCharacters) ||
+                reference.DisplayName is not null &&
+                (!IsOptionalTextValid(reference.DisplayName, MaxResolverCanonicalNameCharacters) ||
+                    string.IsNullOrWhiteSpace(reference.DisplayName))))
+        {
+            return false;
+        }
+
+        return diagnostics.References.Select(reference => reference.CanonicalName)
+            .Distinct(StringComparer.OrdinalIgnoreCase).Count() == diagnostics.References.Count;
     }
 
     private static bool IsNonNegativeDecimal(string value) =>

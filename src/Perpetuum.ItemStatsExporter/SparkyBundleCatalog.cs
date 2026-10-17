@@ -12,7 +12,7 @@ internal interface ISparkyBundleCatalog
 
 internal sealed class SparkyBundleCatalog : ISparkyBundleCatalog
 {
-    public const long DefaultMaximumBytes = 100L * 1024 * 1024;
+    public const long DefaultMaximumBytes = 256L * 1024 * 1024;
     private readonly string _root;
     private readonly Func<string, SparkyKnowledgeBundle> _loader;
     private readonly long _maximumBytes;
@@ -116,7 +116,7 @@ internal sealed class SparkyBundleCatalog : ISparkyBundleCatalog
                         break;
                     total += read;
                     if (total > _maximumBytes)
-                        throw new InvalidDataException("The uploaded Sparky bundle exceeds the 100 MB limit.");
+                        throw new InvalidDataException("The uploaded Sparky bundle exceeds the configured size limit.");
                     await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 }
 

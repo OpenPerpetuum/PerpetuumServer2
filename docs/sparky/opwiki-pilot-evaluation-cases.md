@@ -30,6 +30,22 @@ For the broad Nia/Nians prompts, inspect selected passages and make sure the ans
 | What can drop when my robot is destroyed? | `MechanicsLore` | `opwiki-combat-l0` | loot container; module and loaded ammo 50% chance under stated conditions; cargo and robot outcomes | every fitted item always drops; insured robot survives |
 | What damage types are there, and which one penetrates shields? | `MechanicsLore` | `opwiki-combat-l0` | Chemical, Kinetic, Thermal, Explosive, Toxic, Electric; Electric penetrates shields; Toxic damages plants/terrain | Toxic damages robots; Electric is an ordinary shield-absorbed type |
 
+## Movement, gathering, missions, and market
+
+| Question | Expected intent | Expected source IDs | Required facts | Forbidden claims |
+| --- | --- | --- | --- | --- |
+| How do I use a teleport, and what can stop me? | `MechanicsLore` | `opwiki-movement-l0` | must be in range; active valid channel; teleport sickness, Nox negation, and PvP can block use | every teleport has the same destination or range |
+| How do solid and liquid ore deposits differ? | `MechanicsLore` | `opwiki-gathering-l0` | solid deposits deplete tile by tile; liquid ores draw from the whole field; deposits are finite | ore fields never deplete |
+| Do mission objectives count if I complete them outside the marked area? | `MechanicsLore` | `opwiki-missions-l0` | objectives count only in the marked area; missing deadline fails the mission | off-area kills or scans count |
+| Can I see the current sell orders or prices from the wiki? | `MechanicsLore` | `opwiki-market-l0` | wiki explains market mechanics but does not provide current live listings or prices | invented current order or price data |
+
+## Rift mechanics from server code
+
+| Question | Expected intent | Expected source IDs | Required facts | Forbidden claims |
+| --- | --- | --- | --- | --- |
+| What is a teleport anomaly? | `MechanicsLore` | `rift-and-teleport-anomalies` | regular Rift; connects to nearest other active Rift in the same zone; current locations are dynamic | claims the bundle knows the current Rift location |
+| How do I activate a Rift with a TAP? | `MechanicsLore` | `rift-and-teleport-anomalies` | deploy within 5 m; TAP tier at or below configured maximum; not in Stronghold; NPC presence appears after the six-second beam | any TAP tier works on every Rift |
+
 ## Localized retrieval
 
 Use each prompt in its indicated language. Confirm that the response remains in that language, the matching localized passage is selected, and source authority stays `opwiki`.

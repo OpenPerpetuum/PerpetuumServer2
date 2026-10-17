@@ -21,6 +21,9 @@ internal static class SparkyKnowledgeMarkdownNormalizer
     private static readonly Regex OpaqueHtmlOpeningPattern = new(
         @"<(?:script|style|svg)\b[^>]*>",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex TrailingDeveloperNotesCommentContinuationPattern = new(
+        @"^[ \t]*Developer notes:[\s\S]*?-->\s*\z",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
     private static readonly Regex InlineHtmlPattern = new(@"</?[A-Za-z][^>]*>", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex MarkdownLinkPattern = new(@"!?\[([^\]]*)\]\([^)]*\)", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex ReferenceLinkPattern = new(@"!?\[([^\]]+)\]\[[^\]]*\]", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -67,7 +70,8 @@ internal static class SparkyKnowledgeMarkdownNormalizer
             string.Join('\n', lines.Select((line, index) => removedLines[index] ? string.Empty : line)),
             omitted);
         string withoutComments = RemoveHtmlComments(withoutOpaqueHtml);
-        lines = withoutComments.Split('\n');
+        string withoutMalformedCommentContinuation = RemoveTrailingDeveloperNotesCommentContinuation(withoutComments, omitted);
+        lines = withoutMalformedCommentContinuation.Split('\n');
         var output = new List<string>();
         var headingBreadcrumbs = new string?[6];
 
@@ -217,6 +221,18 @@ internal static class SparkyKnowledgeMarkdownNormalizer
         }
 
         return result.ToString();
+    }
+
+    private static string RemoveTrailingDeveloperNotesCommentContinuation(string text, ICollection<string> omitted)
+    {
+        Match continuation = TrailingDeveloperNotesCommentContinuationPattern.Match(text);
+        if (!continuation.Success)
+        {
+            return text;
+        }
+
+        omitted.Add("malformed-developer-notes-comment");
+        return text[..continuation.Index].TrimEnd();
     }
 
     private static string RemoveOpaqueHtmlElements(string text, ICollection<string> omitted)

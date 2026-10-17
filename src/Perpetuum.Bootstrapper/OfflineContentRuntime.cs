@@ -13,6 +13,11 @@ using Perpetuum.Zones.RemoteControl;
 using Perpetuum.Zones.Scanning.Modules;
 using Perpetuum.Zones.Scanning.Scanners;
 using Perpetuum.Services.ExtensionService;
+using Perpetuum.Services.Looting;
+using Perpetuum.Units.DockingBases;
+using Perpetuum.Zones;
+using Perpetuum.Zones.NpcSystem.Presences;
+using Perpetuum.Zones.NpcSystem.Presences.InterzonePresences;
 using Perpetuum.Zones.Terrains.Materials.Plants.Harvesters;
 using Perpetuum.Bootstrapper.Modules;
 
@@ -66,11 +71,24 @@ public sealed class OfflineContentRuntime : IDisposable
         });
         builder.RegisterType<DbQuery>();
         builder.RegisterType<ExtensionReader>().As<IExtensionReader>().SingleInstance();
+        builder.RegisterType<LootService>().As<ILootService>().SingleInstance()
+            .OnActivated(e => e.Instance.Init());
+        builder.RegisterType<Perpetuum.Units.TagHelper>();
+        builder.RegisterType<PresenceConfigurationReader>().As<IPresenceConfigurationReader>().SingleInstance();
+        builder.RegisterType<InterzonePresenceConfigReader>().As<IInterzonePresenceConfigurationReader>().SingleInstance();
 
         // These modules provide the same entity constructors, default-property readers,
         // and robot-template relations used by the game. Other server modules are omitted.
         builder.RegisterModule<EntitiesModule>();
         builder.RegisterModule<RobotTemplatesModule>();
+
+        // Robot entities expose a server-only helper property that is injected even during
+        // offline construction. Static export never calls its zone methods, so provide the
+        // helper with no zone manager instead of starting any zone runtime.
+        builder.RegisterType<UnitHelper>()
+            .WithParameter(new Autofac.Core.ResolvedParameter(
+                (parameter, _) => parameter.ParameterType == typeof(IZoneManager),
+                (_, _) => null!));
 
         // The server maps cf_robots entities to Player. Offline content calculations never
         // use the character/session collaborators, but Autofac still needs constructor values

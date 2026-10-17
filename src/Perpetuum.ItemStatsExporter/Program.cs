@@ -14,6 +14,9 @@ using Perpetuum.Items.Templates;
 using Perpetuum.Modules.Weapons;
 using Perpetuum.Services.ProductionEngine;
 using Perpetuum.Services.ExtensionService;
+using Perpetuum.Services.Looting;
+using Perpetuum.Zones.NpcSystem.Presences;
+using Perpetuum.Zones.NpcSystem.Presences.InterzonePresences;
 
 [assembly: SupportedOSPlatform("windows")]
 
@@ -65,7 +68,7 @@ internal static class Program
             if (args[0] == "--validate-bundle")
             {
                 var bundle = ReadKnowledgeBundle(args[1]);
-                Console.WriteLine($"Valid Sparky knowledge bundle {bundle.Manifest.BundleVersion} ({bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.KnowledgePassages.Count} knowledge passages, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots).");
+                Console.WriteLine($"Valid Sparky knowledge bundle {bundle.Manifest.BundleVersion} ({bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.KnowledgePassages.Count} knowledge passages, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, {bundle.SkippedNpcCount} skipped NPCs).");
                 return 0;
             }
 
@@ -73,7 +76,7 @@ internal static class Program
             {
                 var bundle = BuildKnowledgeBundle(args[1], args[2], args[3], args[4], args[5]);
                 WriteJson(bundle, args[6]);
-                Console.WriteLine($"Built Sparky knowledge bundle {bundle.Manifest.BundleVersion} with {bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, and {bundle.SkippedRobotCount} skipped robots.");
+                Console.WriteLine($"Built Sparky knowledge bundle {bundle.Manifest.BundleVersion} with {bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, and {bundle.SkippedNpcCount} skipped NPCs.");
                 Console.WriteLine($"OPWiki passages: {bundle.KnowledgePassages.Count(passage => passage.Authority == "opwiki")}; languages: {string.Join(", ", bundle.KnowledgePassages.Where(passage => passage.Authority == "opwiki").Select(passage => passage.LanguageId).Distinct().Order())}");
                 Console.WriteLine($"OPWiki articles: {bundle.Manifest.KnowledgeAttributions?.Count ?? 0}; licenses: {string.Join(", ", bundle.Manifest.KnowledgeLicenseNotices?.Select(notice => notice.LicenseId) ?? [])}");
                 Console.WriteLine($"Bundle: {Path.GetFullPath(args[6])}");
@@ -840,12 +843,37 @@ internal static class Program
             dictionaryCatalog,
             metadata,
             tierMetadata);
+        var npcExport = new SparkyNpcKnowledgeBuilder().Build(reader, dictionaryCatalog, metadata);
+        var spawnRegions = SparkyNpcSpawnMapBuilder.Build(
+            runtime.Resolve<IPresenceConfigurationReader>(),
+            runtime.Resolve<IInterzonePresenceConfigurationReader>(),
+            dictionaryCatalog);
+        var npcLootExport = new SparkyNpcLootBuilder().Build(
+            runtime.Resolve<ILootService>(),
+            reader,
+            dictionaryCatalog,
+            npcExport.Npcs,
+            spawnRegions,
+            SparkyNpcSpawnMapBuilder.ReadEnabledFlocks());
+        IReadOnlyList<SparkyAcquisitionSource> acquisitionSources = new SparkyItemAcquisitionBuilder().Build(
+            reader,
+            dictionaryCatalog,
+            runtime.Resolve<IRobotTemplateReader>());
         foreach (string diagnostic in robotExport.Diagnostics)
         {
             Console.Error.WriteLine($"Sparky robot export: {diagnostic}");
         }
+        foreach (string diagnostic in npcExport.Diagnostics)
+        {
+            Console.Error.WriteLine($"Sparky NPC export: {diagnostic}");
+        }
+        foreach (string diagnostic in npcLootExport.Diagnostics)
+        {
+            Console.Error.WriteLine($"Sparky NPC loot export: {diagnostic}");
+        }
 
-        string gameContentRevision = ComputeGameContentRevision(export, robotExport);
+        string gameContentRevision = ComputeGameContentRevision(
+            export, robotExport, npcExport, npcLootExport.Tables, npcLootExport.Profiles, acquisitionSources);
         DateTimeOffset builtAtUtc = DateTimeOffset.UtcNow;
         var dictionaryHashes = dictionaryCatalog.Languages.ToDictionary(language => language.LanguageId, language => language.DictionaryHash);
         var sourceHashes = knowledgeIndex.SourceHashes.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
@@ -882,12 +910,18 @@ internal static class Program
                     export.Items,
                     export.ProductionRecipes,
                     robotExport.Robots,
-                    robotExport.RobotModules)
+                    robotExport.RobotModules,
+                    npcExport.Npcs)
             })
         {
             Robots = robotExport.Robots,
             RobotModules = robotExport.RobotModules,
+            Npcs = npcExport.Npcs,
+            NpcLootTables = npcLootExport.Tables,
+            NpcLootProfiles = npcLootExport.Profiles,
+            AcquisitionSources = acquisitionSources,
             SkippedRobotCount = robotExport.SkippedRobotCount,
+            SkippedNpcCount = npcExport.SkippedNpcCount,
             EntityResolutionRules = entityResolutionRules
         };
         SparkyKnowledgeBundleValidator.Validate(bundle);
@@ -925,14 +959,26 @@ internal static class Program
         return Convert.ToHexString(SHA256.HashData(value));
     }
 
-    internal static string ComputeGameContentRevision(ExportDocument export, SparkyRobotKnowledgeExport robotExport)
+    internal static string ComputeGameContentRevision(
+        ExportDocument export,
+        SparkyRobotKnowledgeExport robotExport,
+        SparkyNpcKnowledgeExport? npcExport = null,
+        IReadOnlyList<SparkyNpcLootTable>? npcLootTables = null,
+        IReadOnlyList<SparkyNpcLootProfile>? npcLootProfiles = null,
+        IReadOnlyList<SparkyAcquisitionSource>? acquisitionSources = null)
     {
         return Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
             export.Items,
             export.ProductionRecipes,
             robotExport.Robots,
-            robotExport.RobotModules
+            robotExport.RobotModules,
+            robotExport.SkippedRobotCount,
+            Npcs = npcExport?.Npcs ?? [],
+            SkippedNpcCount = npcExport?.SkippedNpcCount ?? 0,
+            NpcLootTables = npcLootTables ?? [],
+            NpcLootProfiles = npcLootProfiles ?? [],
+            AcquisitionSources = acquisitionSources ?? []
         }));
     }
 

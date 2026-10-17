@@ -24,8 +24,8 @@ internal static class SparkyProfileValidator
             return ["Profile draft is required."];
         }
 
-        if (profile.SchemaVersion != 2)
-            errors.Add("SchemaVersion must be 2.");
+        if (profile.SchemaVersion != 3)
+            errors.Add("SchemaVersion must be 3.");
         if (string.IsNullOrWhiteSpace(profile.ModelId) || !ModelIdPattern.IsMatch(profile.ModelId))
             errors.Add("ModelId contains unsupported characters or exceeds 128 characters.");
         if (profile.MaxAnswerCharacters is < 80 or > 2000)
@@ -54,6 +54,8 @@ internal static class SparkyProfileValidator
             errors.Add("PersonaStyle must be plain text of at most 500 characters.");
         if (!BundleVersionPattern.IsMatch(profile.BundleVersion ?? string.Empty))
             errors.Add("BundleVersion must be a version identifier, not a path.");
+        if (profile.KnowledgeOverlays is null)
+            errors.Add("KnowledgeOverlays must be a list; use an empty list when there are no overlays.");
 
         if (profile.Retrieval is null || profile.Retrieval.MaxPassages is < 1 or > 8 ||
             profile.Retrieval.MaxCharacters is < 200 or > 8000 ||

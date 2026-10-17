@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Globalization;
 using System.Text.Json;
 using Perpetuum.Services.Sparky;
 
@@ -24,7 +25,8 @@ internal sealed record SparkyAnswerResult(
     string? ComparisonAttributeCategory = null,
     string? ComparisonResultCategory = null,
     SparkyComparisonDiagnostics? ComparisonDiagnostics = null,
-    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null);
+    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null,
+    SparkyResolverDiagnostics? ResolverDiagnostics = null);
 
 internal sealed record SparkyEntityCoverage(
     IReadOnlyList<string> Present,
@@ -36,17 +38,20 @@ internal sealed class SparkyAnswerRouter
     private readonly SparkyRetrievalSettings retrieval;
     private readonly string? personaStyle;
     private readonly HttpClient? modelClient;
+    private readonly IReadOnlyList<SparkyKnowledgeOverlay> knowledgeOverlays;
 
     public SparkyAnswerRouter(
         SparkyServiceOptions options,
         SparkyRetrievalSettings? retrieval = null,
         string? personaStyle = null,
-        HttpClient? modelClient = null)
+        HttpClient? modelClient = null,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays = null)
     {
         this.options = options;
         this.retrieval = retrieval ?? new SparkyRetrievalSettings(5, 4200, 0.25);
         this.personaStyle = personaStyle;
         this.modelClient = modelClient;
+        this.knowledgeOverlays = knowledgeOverlays ?? [];
     }
 
     private static readonly Regex NumberPattern = new(@"\b\d+(?:\.\d+)?\b", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -84,16 +89,136 @@ internal sealed class SparkyAnswerRouter
             question, interpretation, bundle, contextItem, contextLanguageId, cancellationToken,
             contextTurns, contextSummary, pendingClarification, callerRank, liveKnowledge).ConfigureAwait(false);
         SparkyQuestionInterpretation effective = GetEffectiveInterpretation(
-            question, interpretation, bundle, contextTurns, pendingClarification);
+            question, interpretation, bundle, contextTurns, pendingClarification, knowledgeOverlays);
         return result with
         {
             ParsedIntent = interpretation.Intent.ToString(),
-            ParsedFocus = interpretation.RobotFocus?.ToString(),
+            ParsedFocus = GetFocusName(interpretation),
             EffectiveIntent = result.EffectiveIntent ?? effective.Intent.ToString(),
-            EffectiveFocus = result.EffectiveFocus ?? effective.RobotFocus?.ToString(),
+            EffectiveFocus = result.EffectiveFocus ?? GetFocusName(effective),
             ResolverCategory = result.ResolverCategory ?? effective.Intent.ToString(),
-            ResolverOutcome = result.ResolverOutcome ?? result.Status
+            ResolverOutcome = result.ResolverOutcome ?? result.Status,
+            ResolverDiagnostics = result.ResolverDiagnostics ?? CreateResolverDiagnostics(effective, result)
         };
+    }
+
+    internal static SparkyResolverDiagnostics CreateResolverDiagnostics(
+        SparkyQuestionInterpretation interpretation,
+        SparkyAnswerResult result)
+    {
+        string focus = result.EffectiveFocus ?? GetFocusName(interpretation) ?? string.Empty;
+        string intent = result.EffectiveIntent ?? interpretation.Intent.ToString();
+        string operation;
+        string entityKind;
+
+        if (intent.Contains("comparison", StringComparison.OrdinalIgnoreCase) || interpretation.Comparison is { IsComparison: true })
+        {
+            operation = "comparison";
+            entityKind = result.ComparisonDiagnostics?.Domain switch
+            {
+                "item" => "item",
+                "robot" => "robot",
+                "npc" => "npc",
+                _ => "none"
+            };
+        }
+        else if (intent.Equals(nameof(SparkyIntent.StructuredItem), StringComparison.Ordinal))
+        {
+            operation = focus switch
+            {
+                nameof(SparkyItemQuestionFocus.AcquisitionOrigins) => "item_origin",
+                nameof(SparkyItemQuestionFocus.NpcLootSources) or nameof(SparkyItemQuestionFocus.HighestNpcLoot) => "npc_loot",
+                _ when interpretation.RequestedAnswerType is "Recipe" or "FullRecipe" => "item_recipe",
+                _ => "item_stats"
+            };
+            entityKind = "item";
+        }
+        else if (intent.Equals(nameof(SparkyIntent.StructuredRobot), StringComparison.Ordinal))
+        {
+            operation = focus switch
+            {
+                nameof(SparkyRobotQuestionFocus.ChassisBonus) => "robot_bonus",
+                nameof(SparkyRobotQuestionFocus.ModuleCompatibility) => "robot_fit",
+                _ => "robot_stats"
+            };
+            entityKind = "robot";
+        }
+        else if (intent.Equals(nameof(SparkyIntent.StructuredNpc), StringComparison.Ordinal))
+        {
+            operation = focus switch
+            {
+                nameof(SparkyNpcQuestionFocus.Loot) or nameof(SparkyNpcQuestionFocus.SpawnRegions) => "npc_loot",
+                nameof(SparkyNpcQuestionFocus.CompareStats) => "npc_comparison",
+                _ => "npc_stats"
+            };
+            entityKind = "npc";
+        }
+        else if (result.SelectedSourceIds?.Contains("live-season-current", StringComparer.Ordinal) == true)
+        {
+            operation = "season_lookup";
+            entityKind = "season";
+        }
+        else if (intent is nameof(SparkyIntent.MechanicsLore) or nameof(SparkyIntent.Combined))
+        {
+            operation = "lore_search";
+            entityKind = "passage";
+        }
+        else
+        {
+            operation = "knowledge_retrieval";
+            entityKind = "none";
+        }
+
+        string outcome = result.ResolverOutcome switch
+        {
+            "found" or "resolved" => "resolved",
+            "ambiguous" => "ambiguous",
+            "not_found" or "module_not_found" => "not_found",
+            "unsupported" or "unsupported_operation" => "unsupported",
+            "unavailable" => "unavailable",
+            "missing_evidence" => "missing_evidence",
+            "answered" => result.SelectedSourceIds is { Count: > 0 } ? "resolved" :
+                entityKind == "passage" ? "missing_evidence" : "resolved",
+            "not_run" => "not_run",
+            _ => result.Status switch
+            {
+                "ambiguous" or "cross_domain" or "insufficient_subjects" => "ambiguous",
+                "not_found" => "not_found",
+                "unsupported" => "unsupported",
+                "unavailable" or "error" or "timeout" => "unavailable",
+                "answered" => result.SelectedSourceIds is { Count: > 0 } ? "resolved" :
+                    entityKind == "passage" ? "missing_evidence" : entityKind == "none" ? "not_run" : "resolved",
+                _ => entityKind == "none" ? "not_run" : "resolved"
+            }
+        };
+
+        SparkyResolverEntityReference[] references = (result.Candidates ?? [])
+            .Where(candidate => !string.IsNullOrWhiteSpace(candidate))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(8)
+            .Select(candidate => new SparkyResolverEntityReference(candidate, candidate))
+            .ToArray();
+        if (references.Length == 0 && !string.IsNullOrWhiteSpace(result.Item))
+        {
+            references = [new SparkyResolverEntityReference(result.Item, result.Item)];
+        }
+        if (references.Length == 0 && result.ComparisonDiagnostics?.Subjects is { Count: > 0 } subjects)
+        {
+            references = subjects.Take(8)
+                .Select(subject => new SparkyResolverEntityReference(subject.DisplayName, subject.DisplayName))
+                .ToArray();
+        }
+
+        string? capability = operation == "npc_loot" && focus == nameof(SparkyItemQuestionFocus.HighestNpcLoot) &&
+                             outcome == "unsupported"
+            ? "npc_item_family_ranking_unsupported"
+            : null;
+        return new SparkyResolverDiagnostics(
+            operation,
+            entityKind,
+            outcome,
+            capability,
+            references.Length == 0 ? null : references);
     }
 
     private async Task<SparkyAnswerResult> AnswerCoreAsync(
@@ -156,7 +281,7 @@ internal sealed class SparkyAnswerRouter
         if (pendingClarification is not null && interpretation.SelectedCandidate is { } selectedCandidate)
         {
             string requestedType = pendingClarification.RequestedAnswerType ?? interpretation.RequestedAnswerType ?? "General";
-            if (requestedType != "Compatibility")
+            if (requestedType is not "Compatibility")
             {
                 contextItem = selectedCandidate;
             }
@@ -174,12 +299,41 @@ internal sealed class SparkyAnswerRouter
             {
                 interpretation = interpretation with { Intent = SparkyIntent.StructuredItem };
             }
+            else if (requestedType is "NpcStats" or "NpcLoot" or "NpcSpawnRegions")
+            {
+                interpretation = interpretation with
+                {
+                    Intent = SparkyIntent.StructuredNpc,
+                    NpcFocus = requestedType switch
+                    {
+                        "NpcLoot" => SparkyNpcQuestionFocus.Loot,
+                        "NpcSpawnRegions" => SparkyNpcQuestionFocus.SpawnRegions,
+                        _ => SparkyNpcQuestionFocus.Stats
+                    }
+                };
+            }
+            else if (requestedType is "ItemOrigins" or "NpcLootSources" or "HighestNpcLoot")
+            {
+                interpretation = interpretation with
+                {
+                    Intent = SparkyIntent.StructuredItem,
+                    ItemFocus = requestedType switch
+                    {
+                        "NpcLootSources" => SparkyItemQuestionFocus.NpcLootSources,
+                        "HighestNpcLoot" => SparkyItemQuestionFocus.HighestNpcLoot,
+                        _ => SparkyItemQuestionFocus.AcquisitionOrigins
+                    }
+                };
+            }
         }
 
         int languageId = interpretation.LanguageId;
         var language = bundle.Languages.FirstOrDefault(candidate => candidate.LanguageId == languageId)
             ?? bundle.Languages.First(candidate => candidate.LanguageId == 0);
         languageId = language.LanguageId;
+
+        interpretation = SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, interpretation, bundle, knowledgeOverlays);
+        interpretation = SparkyNpcIntentResolver.Correct(question, interpretation, bundle, knowledgeOverlays);
 
         Task<SparkyLocalizedAnswer> ComposeAsync(
             object? evidence,
@@ -222,7 +376,8 @@ internal sealed class SparkyAnswerRouter
                 interpretation.EnglishSearchQuery,
                 contextTurns ?? [],
                 bundle,
-                languageId);
+                languageId,
+                knowledgeOverlays);
             string? comparisonDomain = subjectResolution.Domain ??
                 (subjectResolution.Subjects.Select(subject => subject.Domain).Distinct(StringComparer.Ordinal).Count() == 1
                     ? subjectResolution.Subjects.FirstOrDefault()?.Domain
@@ -254,8 +409,8 @@ internal sealed class SparkyAnswerRouter
                     cancellationToken).ConfigureAwait(false);
                 return clarification with
                 {
-                    EffectiveIntent = comparisonDomain == "Robot" ? SparkyIntent.StructuredRobot.ToString() : null,
-                    EffectiveFocus = comparisonDomain == "Robot" ? SparkyRobotQuestionFocus.CompareStats.ToString() : null,
+                    EffectiveIntent = GetComparisonIntentName(comparisonDomain),
+                    EffectiveFocus = GetComparisonFocusName(comparisonDomain),
                     ResolverCategory = "comparison_subjects",
                     ResolverOutcome = subjectResolution.Status,
                     ComparisonSubjectCount = subjectResolution.Subjects.Count,
@@ -278,7 +433,7 @@ internal sealed class SparkyAnswerRouter
                 comparisonRequest,
                 bundle,
                 languageId,
-                [new SparkyItemComparisonResolver(), new SparkyRobotComparisonResolver()]);
+                [new SparkyItemComparisonResolver(), new SparkyRobotComparisonResolver(), new SparkyNpcComparisonResolver()]);
             SparkyComparisonDiagnostics diagnostics = new(
                 subjectResolution.Domain,
                 comparisonDiagnosticsSubjects,
@@ -308,8 +463,8 @@ internal sealed class SparkyAnswerRouter
                     null,
                     clarification.LanguageId,
                     FinishStatus: clarification.FinishStatus,
-                    EffectiveIntent: subjectResolution.Domain == "Robot" ? SparkyIntent.StructuredRobot.ToString() : SparkyIntent.StructuredItem.ToString(),
-                    EffectiveFocus: subjectResolution.Domain == "Robot" ? SparkyRobotQuestionFocus.CompareStats.ToString() : null,
+                    EffectiveIntent: GetComparisonIntentName(subjectResolution.Domain),
+                    EffectiveFocus: GetComparisonFocusName(subjectResolution.Domain),
                     ResolverCategory: "comparison_facts",
                     ResolverOutcome: comparisonResolution.Status,
                     ComparisonSubjectCount: 2,
@@ -341,8 +496,8 @@ internal sealed class SparkyAnswerRouter
                 EnglishSearchQuery: interpretation.EnglishSearchQuery,
                 SelectedSourceIds: [],
                 FinishStatus: comparisonAnswer.FinishStatus,
-                EffectiveIntent: subjectResolution.Domain == "Robot" ? SparkyIntent.StructuredRobot.ToString() : SparkyIntent.StructuredItem.ToString(),
-                EffectiveFocus: subjectResolution.Domain == "Robot" ? SparkyRobotQuestionFocus.CompareStats.ToString() : null,
+                EffectiveIntent: GetComparisonIntentName(subjectResolution.Domain),
+                EffectiveFocus: GetComparisonFocusName(subjectResolution.Domain),
                 ResolverCategory: "comparison_facts",
                 ResolverOutcome: "resolved",
                 ComparisonSubjectCount: 2,
@@ -350,8 +505,6 @@ internal sealed class SparkyAnswerRouter
                 ComparisonResultCategory: comparisonResolution.DiagnosticCategory,
                 ComparisonDiagnostics: diagnostics);
         }
-
-        interpretation = SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, interpretation, bundle);
 
         bool hasMentionedEntities = interpretation.MentionedEntities is { Count: > 0 };
         if (interpretation.Intent == SparkyIntent.Unsupported && !hasMentionedEntities)
@@ -429,6 +582,74 @@ internal sealed class SparkyAnswerRouter
             return new SparkyAnswerResult("answered", smallTalk.Answer, null, smallTalk.LanguageId, FinishStatus: smallTalk.FinishStatus);
         }
 
+        if (interpretation.Intent == SparkyIntent.StructuredNpc)
+        {
+            if (interpretation.NpcFocus is not { } npcFocus)
+            {
+                return await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence("The NPC question could not be assigned a supported focus.", null, [], []),
+                    "answered",
+                    SparkyResponseTemplateKey.UnsupportedEvidence,
+                    contextItem,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            SparkyNpcLookupResult npcLookup = SparkyNpcLookup.Resolve(
+                question,
+                interpretation.EnglishSearchQuery,
+                bundle,
+                languageId,
+                contextItem,
+                npcFocus,
+                knowledgeOverlays);
+            if (npcLookup.Status == "ambiguous")
+            {
+                return await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence("More than one NPC name matched the request.", null, npcLookup.Candidates, []),
+                    "ambiguous",
+                    SparkyResponseTemplateKey.AmbiguousItem,
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (npcLookup.Status != "found" || npcLookup.Facts is null)
+            {
+                return await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence("The requested NPC was not present in the local knowledge bundle.", null, [], []),
+                    "not_found",
+                    SparkyResponseTemplateKey.MissingTerm,
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            SparkyNpcAnswerFacts npcFacts = npcLookup.Facts;
+            var npcAnswer = await ComposeAsync(
+                npcFacts,
+                requiredExactStrings: GetRequiredNpcStrings(npcFacts),
+                fallback: FormatNpcFallback(npcFacts)).ConfigureAwait(false);
+            return new SparkyAnswerResult(
+                "answered",
+                npcAnswer.Answer,
+                npcFacts.NpcName,
+                npcAnswer.LanguageId,
+                EnglishSearchQuery: interpretation.EnglishSearchQuery,
+                SelectedSourceIds: [],
+                FinishStatus: npcAnswer.FinishStatus,
+                EffectiveIntent: SparkyIntent.StructuredNpc.ToString(),
+                EffectiveFocus: npcFacts.Focus.ToString(),
+                ResolverCategory: "npc_catalog",
+                ResolverOutcome: "found");
+        }
+
         if (interpretation.Intent == SparkyIntent.StructuredRobot)
         {
             if (interpretation.RobotFocus is not { } robotFocus)
@@ -450,7 +671,8 @@ internal sealed class SparkyAnswerRouter
                 bundle,
                 languageId,
                 contextItem,
-                robotFocus);
+                robotFocus,
+                knowledgeOverlays);
             if (robotLookup.Status == "ambiguous")
             {
                 return await ClarifyAsync(
@@ -505,6 +727,74 @@ internal sealed class SparkyAnswerRouter
                 FinishStatus: robotAnswer.FinishStatus);
         }
 
+        if (interpretation.Intent == SparkyIntent.StructuredItem && interpretation.ItemFocus is { } itemFocus)
+        {
+            SparkyItemOriginLookupResult originLookup = SparkyItemOriginResolver.Resolve(
+                question,
+                interpretation.EnglishSearchQuery,
+                bundle,
+                languageId,
+                contextItem,
+                contextLanguageId,
+                itemFocus,
+                knowledgeOverlays);
+            if (originLookup.Status == "ambiguous")
+            {
+                return await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence("More than one item name matched the request.", null, originLookup.Candidates, []),
+                    "ambiguous",
+                    SparkyResponseTemplateKey.AmbiguousItem,
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            if (originLookup.Status != "found" || originLookup.Facts is null)
+            {
+                SparkyAnswerResult notFound = await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence("The requested item was not present in the local item catalog.", question, [], []),
+                    "not_found",
+                    SparkyResponseTemplateKey.MissingTerm,
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+                if (itemFocus == SparkyItemQuestionFocus.HighestNpcLoot)
+                {
+                    return notFound with
+                    {
+                        ResolverDiagnostics = new SparkyResolverDiagnostics(
+                            "npc_loot",
+                            "item",
+                            "unsupported",
+                            "npc_item_family_ranking_unsupported")
+                    };
+                }
+                return notFound;
+            }
+
+            SparkyItemOriginAnswerFacts originFacts = originLookup.Facts;
+            var originAnswer = await ComposeAsync(
+                originFacts,
+                requiredExactStrings: GetRequiredItemOriginStrings(originFacts),
+                fallback: FormatItemOriginFallback(originFacts)).ConfigureAwait(false);
+            return new SparkyAnswerResult(
+                "answered",
+                originAnswer.Answer,
+                originFacts.ItemName,
+                originAnswer.LanguageId,
+                EnglishSearchQuery: interpretation.EnglishSearchQuery,
+                SelectedSourceIds: [],
+                FinishStatus: originAnswer.FinishStatus,
+                EffectiveIntent: SparkyIntent.StructuredItem.ToString(),
+                EffectiveFocus: originFacts.Focus.ToString(),
+                ResolverCategory: "item_origin_catalog",
+                ResolverOutcome: "found");
+        }
+
         ItemStatsLookupAnswer? item = null;
         bool itemLookupMissed = false;
         if (interpretation.Intent is SparkyIntent.StructuredItem or SparkyIntent.Combined)
@@ -515,7 +805,8 @@ internal sealed class SparkyAnswerRouter
                 languageId,
                 contextItem,
                 contextLanguageId,
-                interpretation.EnglishSearchQuery);
+                interpretation.EnglishSearchQuery,
+                knowledgeOverlays: knowledgeOverlays);
             if (lookup.Status == "ambiguous")
             {
                 string[] candidates = lookup.Candidates
@@ -627,7 +918,7 @@ internal sealed class SparkyAnswerRouter
             (interpretation.Intent is SparkyIntent.MechanicsLore or SparkyIntent.Combined) &&
             hasMentionedEntities &&
             (EntityDefinitionQuestionPattern.IsMatch(question) || EntityDefinitionQuestionPattern.IsMatch(searchQuery));
-        var passages = new SparkyKnowledgeRetriever(bundle).Search(
+        var passages = new SparkyKnowledgeRetriever(bundle, knowledgeOverlays).Search(
             question,
             searchQuery,
             mentionedEntities: interpretation.MentionedEntities,
@@ -913,7 +1204,8 @@ internal sealed class SparkyAnswerRouter
         SparkyQuestionInterpretation interpretation,
         SparkyKnowledgeBundle bundle,
         IReadOnlyList<SparkyConversationTurn>? contextTurns,
-        SparkyPendingClarification? pendingClarification)
+        SparkyPendingClarification? pendingClarification,
+        IReadOnlyList<SparkyKnowledgeOverlay>? knowledgeOverlays)
     {
         SparkyQuestionInterpretation prepared = interpretation;
         if (pendingClarification is not null && prepared.SelectedCandidate is { } selectedCandidate)
@@ -930,14 +1222,35 @@ internal sealed class SparkyAnswerRouter
                 Scope = SparkyConversationScope.Game,
                 Intent = requestedType is "Stats" or "Recipe" or "FullRecipe" or "Ammo"
                     ? SparkyIntent.StructuredItem
-                    : prepared.Intent
+                    : requestedType is "NpcStats" or "NpcLoot" or "NpcSpawnRegions"
+                        ? SparkyIntent.StructuredNpc
+                        : requestedType is "ItemOrigins" or "NpcLootSources" or "HighestNpcLoot"
+                            ? SparkyIntent.StructuredItem
+                            : prepared.Intent,
+                NpcFocus = requestedType switch
+                {
+                    "NpcLoot" => SparkyNpcQuestionFocus.Loot,
+                    "NpcSpawnRegions" => SparkyNpcQuestionFocus.SpawnRegions,
+                    "NpcStats" => SparkyNpcQuestionFocus.Stats,
+                    _ => prepared.NpcFocus
+                },
+                ItemFocus = requestedType switch
+                {
+                    "ItemOrigins" => SparkyItemQuestionFocus.AcquisitionOrigins,
+                    "NpcLootSources" => SparkyItemQuestionFocus.NpcLootSources,
+                    "HighestNpcLoot" => SparkyItemQuestionFocus.HighestNpcLoot,
+                    _ => prepared.ItemFocus
+                }
             };
         }
+
+        prepared = SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, prepared, bundle, knowledgeOverlays);
+        prepared = SparkyNpcIntentResolver.Correct(question, prepared, bundle, knowledgeOverlays);
 
         if (prepared.Comparison is { IsComparison: true } comparison)
         {
             SparkyComparisonSubjectResolution resolution = SparkyComparisonSubjectResolver.Resolve(
-                comparison, question, prepared.EnglishSearchQuery, contextTurns ?? [], bundle, prepared.LanguageId);
+                comparison, question, prepared.EnglishSearchQuery, contextTurns ?? [], bundle, prepared.LanguageId, knowledgeOverlays);
             string? domain = resolution.Domain ??
                 (resolution.Subjects.Select(subject => subject.Domain).Distinct(StringComparer.Ordinal).Count() == 1
                     ? resolution.Subjects.FirstOrDefault()?.Domain
@@ -945,14 +1258,37 @@ internal sealed class SparkyAnswerRouter
             return domain switch
             {
                 "Robot" => prepared with { Intent = SparkyIntent.StructuredRobot, RobotFocus = SparkyRobotQuestionFocus.CompareStats },
+                "Npc" => prepared with { Intent = SparkyIntent.StructuredNpc, NpcFocus = SparkyNpcQuestionFocus.CompareStats },
                 "Item" => prepared with { Intent = SparkyIntent.StructuredItem, RobotFocus = null },
                 _ when prepared.Intent == SparkyIntent.StructuredRobot => prepared with { RobotFocus = SparkyRobotQuestionFocus.CompareStats },
                 _ => prepared
             };
         }
 
-        return SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, prepared, bundle);
+        return prepared;
     }
+
+    private static string? GetFocusName(SparkyQuestionInterpretation interpretation) =>
+        interpretation.NpcFocus?.ToString() ??
+        interpretation.ItemFocus?.ToString() ??
+        interpretation.RobotFocus?.ToString() ??
+        interpretation.CatalogFocus?.ToString() ??
+        interpretation.SmallTalkKind?.ToString();
+
+    private static string? GetComparisonIntentName(string? domain) => domain switch
+    {
+        "Robot" => SparkyIntent.StructuredRobot.ToString(),
+        "Npc" => SparkyIntent.StructuredNpc.ToString(),
+        "Item" => SparkyIntent.StructuredItem.ToString(),
+        _ => null
+    };
+
+    private static string? GetComparisonFocusName(string? domain) => domain switch
+    {
+        "Robot" => SparkyRobotQuestionFocus.CompareStats.ToString(),
+        "Npc" => SparkyNpcQuestionFocus.CompareStats.ToString(),
+        _ => null
+    };
 
     private static IReadOnlyList<string> GetRequiredComparisonStrings(SparkyComparisonResolution resolution)
     {
@@ -981,6 +1317,190 @@ internal sealed class SparkyAnswerRouter
                 required.Add(value);
         }
     }
+
+    private static IReadOnlyList<string> GetRequiredNpcStrings(SparkyNpcAnswerFacts facts)
+    {
+        var required = new List<string> { facts.NpcName };
+        foreach (AnswerStat stat in facts.Stats)
+        {
+            Add(stat.Label);
+            Add(stat.Value);
+            if (!string.IsNullOrWhiteSpace(stat.Unit))
+                Add(stat.Unit);
+        }
+
+        foreach (string region in facts.SpawnRegions)
+            Add(region);
+        foreach (SparkyNpcLootProfileFact profile in facts.LootProfiles)
+        {
+            foreach (string region in profile.ConfiguredRegions)
+                Add(region);
+            foreach (SparkyNpcLootEntryFact entry in profile.Entries)
+            {
+                Add(entry.DisplayName);
+                Add(entry.MinimumQuantity.ToString(CultureInfo.InvariantCulture));
+                Add(entry.MaximumQuantity.ToString(CultureInfo.InvariantCulture));
+                Add(FormatQuantityRange(entry.MinimumQuantity, entry.MaximumQuantity));
+                Add(FormatChance(entry.Probability));
+                Add(entry.Source);
+            }
+        }
+
+        return required.Take(120).ToArray();
+
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !required.Contains(value, StringComparer.Ordinal))
+                required.Add(value);
+        }
+    }
+
+    private static string FormatNpcFallback(SparkyNpcAnswerFacts facts)
+    {
+        return facts.Focus switch
+        {
+            SparkyNpcQuestionFocus.Stats when facts.Stats.Count == 0 =>
+                $"I don't have translated stats for {facts.NpcName} in the local records.",
+            SparkyNpcQuestionFocus.Stats =>
+                $"Recognized stats for {facts.NpcName}:\n" + string.Join("\n", facts.Stats.Select(stat =>
+                    $"- {stat.Label}: {FormatStatValue(stat)}")),
+            SparkyNpcQuestionFocus.SpawnRegions when facts.SpawnRegions.Count == 0 =>
+                $"I couldn't resolve a configured spawn region for {facts.NpcName} in the local snapshot.",
+            SparkyNpcQuestionFocus.SpawnRegions =>
+                $"Configured regions for {facts.NpcName}: {string.Join(", ", facts.SpawnRegions)}.",
+            SparkyNpcQuestionFocus.Loot => FormatNpcLootFallback(facts),
+            _ => $"I don't have enough local records to answer that question about {facts.NpcName}."
+        };
+    }
+
+    private static string FormatNpcLootFallback(SparkyNpcAnswerFacts facts)
+    {
+        var profiles = facts.LootProfiles.Where(profile => profile.Entries.Count > 0).ToArray();
+        if (profiles.Length == 0)
+            return $"No configured loot entries for {facts.NpcName} were found in the local snapshot.";
+
+        var lines = new List<string> { $"Configured possible drops for {facts.NpcName}:" };
+        foreach (SparkyNpcLootProfileFact profile in profiles)
+        {
+            string region = profile.ConfiguredRegions.Count > 0
+                ? string.Join(", ", profile.ConfiguredRegions)
+                : "no configured region resolved";
+            lines.Add($"Profile ({region}):");
+            foreach (SparkyNpcLootEntryFact entry in profile.Entries.Take(30))
+            {
+                string damage = entry.Damaged ? ", damaged" : string.Empty;
+                string repackaged = entry.IsRepackaged ? ", repackaged" : string.Empty;
+                lines.Add($"- {entry.DisplayName}: {FormatQuantityRange(entry.MinimumQuantity, entry.MaximumQuantity)}, " +
+                          $"{FormatChance(entry.Probability)} chance, {entry.Source}-specific{damage}{repackaged}");
+            }
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    private static IReadOnlyList<string> GetRequiredItemOriginStrings(SparkyItemOriginAnswerFacts facts)
+    {
+        var required = new List<string> { facts.ItemName };
+        foreach (SparkyItemOriginFact source in facts.OtherSources)
+        {
+            Add(source.SourceKind);
+            Add(source.SourceName);
+            Add(source.Location);
+            Add(source.Requirement);
+            Add(source.MinimumQuantity.ToString(CultureInfo.InvariantCulture));
+            Add(source.MaximumQuantity.ToString(CultureInfo.InvariantCulture));
+            Add(FormatQuantityRange(source.MinimumQuantity, source.MaximumQuantity));
+            if (source.Probability is { } probability)
+                Add(FormatChance(probability));
+        }
+
+        foreach (SparkyNpcDropOriginFact drop in facts.NpcDrops)
+        {
+            Add(drop.NpcName);
+            foreach (SparkyNpcDropProfileOriginFact profile in drop.Profiles)
+            {
+                Add(profile.LootSource);
+                Add(profile.MinimumQuantity.ToString(CultureInfo.InvariantCulture));
+                Add(profile.MaximumQuantity.ToString(CultureInfo.InvariantCulture));
+                Add(FormatQuantityRange(profile.MinimumQuantity, profile.MaximumQuantity));
+                Add(FormatChance(profile.Probability));
+                foreach (string region in profile.ConfiguredRegions)
+                    Add(region);
+                if (profile.HasAdditionalRegions)
+                    Add("additional configured regions omitted");
+            }
+            if (drop.HasAdditionalProfiles)
+                Add("additional configured loot variants omitted");
+        }
+
+        return required.Take(160).ToArray();
+
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !required.Contains(value, StringComparer.Ordinal))
+                required.Add(value);
+        }
+    }
+
+    private static string FormatItemOriginFallback(SparkyItemOriginAnswerFacts facts)
+    {
+        if (facts.Focus == SparkyItemQuestionFocus.AcquisitionOrigins)
+        {
+            if (facts.OtherSources.Count == 0 && facts.NpcDrops.Count == 0)
+                return $"I found no indexed configured acquisition source for {facts.ItemName} in the local catalog. This does not prove it is unobtainable; current market data is not indexed.";
+
+            var lines = new List<string> { $"Configured local sources for {facts.ItemName}:" };
+            lines.AddRange(facts.OtherSources.Take(50).Select(source =>
+            {
+                string title = source.SourceName ?? source.SourceKind.Replace('_', ' ');
+                string location = string.IsNullOrWhiteSpace(source.Location) ? string.Empty : $" at {source.Location}";
+                string requirement = string.IsNullOrWhiteSpace(source.Requirement) ? string.Empty : $" ({source.Requirement})";
+                string chance = source.Probability is { } probability ? $", {FormatChance(probability)} chance" : string.Empty;
+                return $"- {title}{location}{requirement}: {FormatQuantityRange(source.MinimumQuantity, source.MaximumQuantity)}{chance}";
+            }));
+            lines.AddRange(facts.NpcDrops.Take(5).SelectMany(FormatNpcDropOrigin));
+            lines.Add("Current market listings and availability are not included.");
+            return string.Join("\n", lines);
+        }
+
+        if (facts.NpcDrops.Count == 0)
+            return $"No configured NPC or flock loot entry for {facts.ItemName} was found in this local snapshot. The indexed source catalog may not include every way to obtain it.";
+
+        var ranked = facts.Focus == SparkyItemQuestionFocus.HighestNpcLoot
+            ? "NPCs ranked by the highest configured maximum quantity among matching loot entries"
+            : "Configured NPC and flock loot sources";
+        return ranked + $" for {facts.ItemName}:\n" + string.Join("\n", facts.NpcDrops.SelectMany(FormatNpcDropOrigin));
+    }
+
+    private static IEnumerable<string> FormatNpcDropOrigin(SparkyNpcDropOriginFact drop)
+    {
+        yield return $"- {drop.NpcName}:";
+        foreach (SparkyNpcDropProfileOriginFact profile in drop.Profiles)
+        {
+            string region = profile.ConfiguredRegions.Count > 0
+                ? $"region: {string.Join(", ", profile.ConfiguredRegions)}"
+                : "configured region unresolved";
+            if (profile.HasUnresolvedConfiguredRegion && profile.ConfiguredRegions.Count > 0)
+                region += "; additional configured region unresolved";
+            yield return $"  - {region}: {FormatQuantityRange(profile.MinimumQuantity, profile.MaximumQuantity)}, " +
+                          $"{FormatChance(profile.Probability)} chance ({profile.LootSource})";
+            if (profile.HasAdditionalRegions)
+                yield return "    Additional configured regions are omitted from this summary.";
+        }
+        if (drop.HasAdditionalProfiles)
+            yield return "  Additional configured loot variants are omitted from this summary.";
+    }
+
+    private static string FormatQuantityRange(int minimum, int maximum) =>
+        minimum == maximum
+            ? minimum.ToString(CultureInfo.InvariantCulture)
+            : $"{minimum.ToString(CultureInfo.InvariantCulture)}–{maximum.ToString(CultureInfo.InvariantCulture)}";
+
+    private static string FormatChance(double probability) =>
+        $"{(Convert.ToDecimal(probability, CultureInfo.InvariantCulture) * 100m).ToString("0.##", CultureInfo.InvariantCulture)}%";
+
+    private static string FormatStatValue(AnswerStat stat) =>
+        string.IsNullOrWhiteSpace(stat.Unit) ? stat.Value : $"{stat.Value} {stat.Unit}";
 
     private static string FormatComparisonFallback(SparkyComparisonResolution resolution)
     {

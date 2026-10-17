@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace Perpetuum.ItemStatsExporter;
 
-internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
+internal sealed class SparkyKnowledgeRetriever
 {
     private const int DefaultMaximumPassages = 5;
     private const int DefaultCharacterBudget = 4200;
@@ -14,6 +14,17 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
         "is", "its", "please", "tell", "that", "the", "their", "them", "there", "these", "this", "those",
         "what", "when", "where", "which", "who", "whom", "whose", "why", "with", "would", "you", "your"
     };
+
+    private readonly SparkyKnowledgeBundle bundle;
+    private readonly IReadOnlyList<SparkyKnowledgePassage> overlayPassages;
+    private readonly SparkySearchIndex overlayIndex;
+
+    public SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle, IReadOnlyList<SparkyKnowledgeOverlay>? overlays = null)
+    {
+        this.bundle = bundle;
+        overlayPassages = SparkyKnowledgeOverlayProjector.GetPassages(overlays);
+        overlayIndex = SparkyKnowledgeIndexBuilder.BuildSearchIndex(overlayPassages);
+    }
 
     public IReadOnlyList<SparkyKnowledgePassage> Search(
         string playerQuery,
@@ -27,9 +38,10 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
         SparkyLiveKnowledgeReadView? liveKnowledge = null,
         int? languageId = null)
     {
-        IReadOnlyList<SparkyKnowledgePassage> passages = liveKnowledge is null || liveKnowledge.Supplement.Passages.Count == 0
-            ? bundle.KnowledgePassages
-            : bundle.KnowledgePassages.Concat(liveKnowledge.Supplement.Passages).ToArray();
+        IReadOnlyList<SparkyKnowledgePassage> passages = bundle.KnowledgePassages
+            .Concat(overlayPassages)
+            .Concat(liveKnowledge?.Supplement.Passages ?? [])
+            .ToArray();
         if ((string.IsNullOrWhiteSpace(playerQuery) && string.IsNullOrWhiteSpace(englishQuery)) ||
             maxPassages <= 0 || maxCharacters <= 0 ||
             !double.IsFinite(minimumRelevanceScore) || minimumRelevanceScore is < 0 or > 1 ||
@@ -84,29 +96,35 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
             foreach (string token in queryTokens)
             {
                 bundle.SearchIndex.TokenToPassageIndexes.TryGetValue(token, out var bundleIndexes);
+                overlayIndex.TokenToPassageIndexes.TryGetValue(token, out var overlayIndexes);
                 IReadOnlyList<int>? liveIndexes = null;
                 if (liveKnowledge is not null)
                 {
                     liveKnowledge.Supplement.SearchIndex.TokenToPassageIndexes.TryGetValue(token, out liveIndexes);
                 }
                 int bundleCount = bundleIndexes?.Count ?? 0;
+                int overlayCount = overlayIndexes?.Count ?? 0;
                 int liveCount = liveIndexes?.Count ?? 0;
-                if (bundleCount + liveCount == 0)
+                if (bundleCount + overlayCount + liveCount == 0)
                 {
                     continue;
                 }
 
-                var passageIndexes = new List<int>(bundleCount + liveCount);
+                var passageIndexes = new List<int>(bundleCount + overlayCount + liveCount);
                 if (bundleIndexes is not null)
                 {
                     passageIndexes.AddRange(bundleIndexes);
                 }
+                if (overlayIndexes is not null)
+                {
+                    passageIndexes.AddRange(overlayIndexes.Select(index => index + bundle.KnowledgePassages.Count));
+                }
                 if (liveIndexes is not null)
                 {
-                    passageIndexes.AddRange(liveIndexes.Select(index => index + bundle.KnowledgePassages.Count));
+                    passageIndexes.AddRange(liveIndexes.Select(index => index + bundle.KnowledgePassages.Count + overlayPassages.Count));
                 }
 
-                double weight = Math.Log(1d + (double)passages.Count / (bundleCount + liveCount + 1d));
+                double weight = Math.Log(1d + (double)passages.Count / (bundleCount + overlayCount + liveCount + 1d));
                 tokenWeights.Add((passageIndexes, weight));
                 totalWeight += weight;
             }
@@ -169,7 +187,8 @@ internal sealed class SparkyKnowledgeRetriever(SparkyKnowledgeBundle bundle)
             .ToArray();
 
         int maximumKnownQueryTerms = queryTokenGroups
-            .Select(tokens => tokens.Count(bundle.SearchIndex.TokenToPassageIndexes.ContainsKey))
+            .Select(tokens => tokens.Count(token => bundle.SearchIndex.TokenToPassageIndexes.ContainsKey(token) ||
+                                                    overlayIndex.TokenToPassageIndexes.ContainsKey(token)))
             .DefaultIfEmpty(0)
             .Max();
         IEnumerable<int> selectedIndexes = maximumKnownQueryTerms <= 1

@@ -30,6 +30,13 @@
       <article class="status-card"><span>Live content capture</span><strong id="live-capture">—</strong></article>
     </section>
 
+    <section class="panel-card glossary-panel" id="glossary-panel">
+      <div class="section-heading"><div><p class="eyebrow">Operator guide</p><h2>Choice explanations</h2></div></div>
+      <label>Search terms<input id="glossary-search" type="search" maxlength="128" placeholder="scope, resolver, feedback, profile setting…"></label>
+      <p id="glossary-status" class="muted" role="status" aria-live="polite">Connect to load the operator glossary.</p>
+      <div id="glossary-entries" class="glossary-entries"></div>
+    </section>
+
     <section class="panel-card">
       <div class="section-heading">
         <div><p class="eyebrow">Operations</p><h2>Tunnels</h2></div>
@@ -54,18 +61,18 @@
         <label>Conversation history messages<input id="profile-history-turns" type="number" min="2" max="16" step="2" aria-describedby="history-hint"></label>
         <label>Conversation history character budget<input id="profile-history-characters" type="number" min="256" max="8000"></label>
         <label>Live season snapshot freshness (minutes)<input id="profile-live-snapshot-age" type="number" min="5" max="1440"></label>
-        <label>Answer temperature<input id="profile-answer-temperature" type="number" min="0" max="2" step="0.01"></label>
-        <label>Answer top-p<input id="profile-answer-top-p" type="number" min="0.01" max="1" step="0.01"></label>
-        <label>Capture question and answer<select id="profile-capture"><option value="true">Enabled</option><option value="false">Metadata only</option></select></label>
-        <label>Content retention (days)<input id="profile-content-retention" type="number" min="1" max="3650"></label>
+        <label>Answer temperature<input id="profile-answer-temperature" type="number" min="0" max="2" step="0.01"><small class="field-help">Controls wording variation. Tune only after comparing replay results.</small></label>
+        <label>Answer top-p<input id="profile-answer-top-p" type="number" min="0.01" max="1" step="0.01"><small class="field-help">Narrows or widens likely word choices; it does not change the verified facts.</small></label>
+        <label>Capture question and answer<select id="profile-capture"><option value="true">Enabled</option><option value="false">Metadata only</option></select><small class="field-help">Metadata only keeps bounded route and resolver codes but omits question-derived text.</small></label>
+        <label>Content retention (days)<input id="profile-content-retention" type="number" min="1" max="3650"><small class="field-help">Captured text is scrubbed after this period; metadata has separate retention.</small></label>
         <label>Metadata retention (days)<input id="profile-metadata-retention" type="number" min="1" max="3650"></label>
         <label>Maximum retrieved passages<input id="profile-max-passages" type="number" min="1" max="8"></label>
         <label>Retrieval character budget<input id="profile-max-retrieval-chars" type="number" min="200" max="8000"></label>
         <label>Minimum retrieval score<input id="profile-min-score" type="number" min="0.1" max="0.9" step="0.01"></label>
         <label>Knowledge bundle<select id="profile-bundle"></select></label>
         <label class="wide-field">Persona and style<textarea id="profile-persona" maxlength="500" rows="2"></textarea></label>
-        <label class="wide-field">Literal route aliases (JSON)<textarea id="profile-route-aliases" rows="6" spellcheck="false">[]</textarea></label>
-        <label class="wide-field">Allowed source categories<select id="profile-source-categories" multiple size="2"><option value="mechanics">Mechanics</option><option value="lore">Lore</option></select></label>
+        <label class="wide-field">Literal route aliases (JSON)<textarea id="profile-route-aliases" rows="6" spellcheck="false">[]</textarea><small class="field-help">Aliases use whole-phrase matching, not regex. They choose only an existing route; they do not add a missing resolver.</small></label>
+        <label class="wide-field">Allowed source categories<select id="profile-source-categories" multiple size="2"><option value="mechanics">Mechanics</option><option value="lore">Lore</option></select><small class="field-help">Select Mechanics for system behavior and Lore for in-universe history. A disabled category cannot be retrieved.</small></label>
       </div>
       <p id="history-hint" class="muted">History messages include both player and Sparky turns. The interpreter remains deterministic; temperature and top-p affect answer wording only.</p>
       <p id="profile-effective-settings" class="muted" aria-live="polite"></p>
@@ -102,6 +109,65 @@
       <div id="replay-results" class="replay-results" aria-live="polite"></div>
     </section>
 
+    <section class="panel-card" id="knowledge-panel">
+      <div class="section-heading">
+        <div><p class="eyebrow">Inspect and tune</p><h2>Knowledge explorer</h2></div>
+        <button id="refresh-knowledge" class="quiet-button" type="button">Search</button>
+      </div>
+      <p id="knowledge-context" class="muted" aria-live="polite">Choose a profile revision to inspect its knowledge.</p>
+      <p class="muted">Generated facts are read-only here. Change their authoritative database, dictionary, server-code, lore, or wiki source and refresh the bundle. Dev overlays add reviewed aliases or short passages without editing bundle facts.</p>
+      <section class="live-knowledge-summary" aria-labelledby="knowledge-live-heading">
+        <h3 id="knowledge-live-heading">Live snapshot source</h3>
+        <p id="knowledge-live-status" class="muted" role="status" aria-live="polite">Live snapshot metadata will appear here. These facts are read-only and originate from the game runtime.</p>
+      </section>
+      <div class="knowledge-controls">
+        <label>Exact profile revision<select id="knowledge-revision"></select></label>
+        <label>Record type<select id="knowledge-kind">
+          <option value="all">All</option><option value="item">Items</option><option value="recipe">Recipes</option>
+          <option value="robot">Robots</option><option value="robotModule">Robot modules</option>
+          <option value="npc">NPCs</option><option value="npcLoot">NPC loot</option>
+          <option value="acquisitionSource">Acquisition sources</option><option value="passage">Knowledge passages</option>
+          <option value="dictionary">Dictionary labels</option></select></label>
+        <label>Language<select id="knowledge-language"></select></label>
+        <label>Search<input id="knowledge-query" type="search" maxlength="128" placeholder="name, definition key, source ID, or passage text"></label>
+      </div>
+      <div class="knowledge-pagination">
+        <span id="knowledge-page-status" class="muted" aria-live="polite">No results loaded.</span>
+        <button id="knowledge-previous" class="quiet-button" type="button" disabled>Previous</button>
+        <button id="knowledge-next" class="quiet-button" type="button" disabled>Next</button>
+      </div>
+      <div class="knowledge-layout">
+        <div id="knowledge-record-list" class="knowledge-record-list" aria-label="Knowledge records"></div>
+        <section id="knowledge-record-detail" class="knowledge-record-detail" aria-live="polite"><p class="muted">Select a record to inspect its exact facts and source.</p></section>
+      </div>
+      <section id="knowledge-overlay-editor" class="knowledge-overlay-editor">
+        <h3>Dev knowledge overlays</h3>
+        <p id="knowledge-edit-status" class="muted" aria-live="polite">Overlays are read-only for Live and historical revisions.</p>
+        <div class="knowledge-editor-grid">
+          <form id="knowledge-alias-form" class="knowledge-form">
+            <h4>Add an entity alias</h4>
+            <p class="muted">Select an item, robot, module, or NPC above to bind the phrase to that canonical record.</p>
+            <label>Selected canonical target<input id="knowledge-alias-target" readonly placeholder="Select a supported record"></label>
+            <label>Alias phrase<input id="knowledge-alias-phrase" maxlength="80" required placeholder="e.g. t4 medium plate"></label>
+            <label>Provenance / review note<input id="knowledge-alias-provenance" maxlength="300" required placeholder="Why this alias is correct"></label>
+            <button class="quiet-button" type="submit">Add alias to draft</button>
+          </form>
+          <form id="knowledge-passage-form" class="knowledge-form">
+            <h4>Add a curated passage</h4>
+            <label>Category<select id="knowledge-passage-category"><option value="mechanics">Mechanics</option><option value="lore">Lore</option></select></label>
+            <label>Passage text<textarea id="knowledge-passage-text" maxlength="1600" rows="5" required></textarea></label>
+            <label>Provenance / review note<input id="knowledge-passage-provenance" maxlength="300" required></label>
+            <button class="quiet-button" type="submit">Add passage to draft</button>
+          </form>
+        </div>
+        <h4>Overlay changes</h4>
+        <div id="knowledge-overlay-list" class="knowledge-overlay-list"><p class="muted">No overlays loaded.</p></div>
+        <pre id="knowledge-overlay-preview" class="knowledge-overlay-preview" aria-label="Overlay before and after preview"></pre>
+        <div class="button-row"><button id="save-knowledge-overlays" class="primary-button" type="button" disabled>Save overlay changes as Dev draft</button></div>
+        <p id="knowledge-overlay-result" class="message" role="status" aria-live="polite"></p>
+      </section>
+    </section>
+
     <section class="panel-card">
       <div class="section-heading">
         <div><p class="eyebrow">Request history</p><h2>Traces</h2></div>
@@ -122,6 +188,13 @@
         <label>Limit<select id="limit"><option>25</option><option>50</option><option>100</option></select></label>
       </form>
       <p id="capture-indicator" class="notice" hidden></p>
+      <section id="decision-path-section" class="decision-path-section" aria-labelledby="decision-path-heading" hidden>
+        <h3 id="decision-path-heading">Decision path</h3>
+        <p id="decision-path-message" class="muted" role="status" aria-live="polite"></p>
+        <ol id="decision-path-list" class="decision-path-list"></ol>
+        <div id="decision-path-glossary" class="decision-path-glossary" aria-label="Decision path explanations"></div>
+        <button id="inspect-knowledge-from-trace" class="quiet-button" type="button" hidden>Inspect this trace’s knowledge revision</button>
+      </section>
       <div class="trace-layout">
         <div class="trace-list-wrap"><div id="trace-list" class="trace-list"><p class="muted">Load traces to inspect recent requests.</p></div></div>
         <section id="trace-detail" class="trace-detail" aria-live="polite"><p class="muted">Select a trace to inspect its timeline.</p></section>
@@ -136,7 +209,8 @@
           </form>
           <form id="evaluation-form" class="review-form">
             <h3>Add reviewed evaluation case</h3>
-            <p class="muted">The selected trace question is prefilled as turn one. Add and reorder follow-ups, then record expected routing and evidence for each turn.</p>
+            <p class="muted">Captured player turns from this conversation are prefilled in order, ending with the selected trace question. Sparky’s previous answers are regenerated during replay. Add and reorder follow-ups, then record expected routing and evidence for each turn.</p>
+            <p id="evaluation-context-status" class="muted" role="status" aria-live="polite"></p>
             <div id="evaluation-turn-list" class="evaluation-sequence"></div>
             <button id="add-evaluation-turn" class="quiet-button" type="button">Add follow-up turn</button>
             <label>Sequence note (optional)<textarea id="evaluation-note" maxlength="500" rows="2"></textarea></label>

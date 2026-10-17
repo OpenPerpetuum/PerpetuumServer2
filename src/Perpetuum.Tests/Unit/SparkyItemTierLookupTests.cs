@@ -22,6 +22,25 @@ public sealed class SparkyItemTierLookupTests
     }
 
     [Fact]
+    public void Dev_entity_alias_resolves_to_the_canonical_item_without_changing_its_display_name()
+    {
+        const string definition = "def_medium_plate_t1";
+        SparkyKnowledgeBundle bundle = CreateBundle(Item(definition, "Standard medium armor plate", 1, 1, "Armor max", "100"));
+        var overlays = new[]
+        {
+            new SparkyKnowledgeOverlay("alias-plate", "entity_alias", 0, "red plate", "item", definition,
+                null, null, "operator verified against the catalog")
+        };
+
+        ItemStatsLookupResponse result = ItemStatsLookup.Resolve("T1 red plate stats", bundle, 0, knowledgeOverlays: overlays);
+
+        Assert.Equal("found", result.Status);
+        Assert.Equal(definition, result.Item!.DefinitionName);
+        Assert.Equal("Standard medium armor plate", result.Item.DisplayName);
+        Assert.Equal("100", Assert.Single(result.Item.Stats).Value);
+    }
+
+    [Fact]
     public void PlusTierSelectsTheMatchingRecipeAndFullMaterials()
     {
         const string definition = "def_scorcher_t2plus";

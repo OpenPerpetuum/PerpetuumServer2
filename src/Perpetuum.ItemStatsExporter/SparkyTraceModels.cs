@@ -19,6 +19,22 @@ internal sealed record SparkySelectedKnowledgeEvidence(
     string Authority,
     string Text);
 
+internal sealed record SparkyRouteDecisionDiagnostics(
+    string DecisionSource,
+    string ReasonCode,
+    string? MatchedAliasPhrase = null);
+
+internal sealed record SparkyResolverEntityReference(
+    string CanonicalName,
+    string? DisplayName = null);
+
+internal sealed record SparkyResolverDiagnostics(
+    string Operation,
+    string EntityKind,
+    string OutcomeCode,
+    string? CapabilityCode = null,
+    IReadOnlyList<SparkyResolverEntityReference>? References = null);
+
 internal sealed record SparkyTraceEvent(
     Guid EventId,
     Guid RequestId,
@@ -64,7 +80,9 @@ internal sealed record SparkyTraceEvent(
     string? LiveKnowledgeHash = null,
     double? LiveKnowledgeCaptureAgeMinutes = null,
     string? LiveKnowledgeFreshness = null,
-    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null);
+    IReadOnlyList<SparkySelectedKnowledgeEvidence>? SelectedEvidence = null,
+    SparkyRouteDecisionDiagnostics? RouteDecision = null,
+    SparkyResolverDiagnostics? ResolverDiagnostics = null);
 
 internal sealed record SparkyTraceAppendResult(
     IReadOnlyList<Guid> AcknowledgedEventIds,
@@ -74,6 +92,25 @@ internal sealed record SparkyTraceTimeline(
     Guid RequestId,
     SparkyApiProfile Environment,
     IReadOnlyList<SparkyTraceEvent> Events);
+
+internal sealed record SparkyDecisionPathNode(
+    string Stage,
+    string Status,
+    string DecisionCode,
+    string SummaryCode,
+    IReadOnlyList<string>? SelectedSourceIds = null,
+    IReadOnlyList<SparkyResolverEntityReference>? References = null,
+    string? ParsedIntent = null,
+    string? EffectiveIntent = null,
+    string? Focus = null,
+    string? Query = null,
+    IReadOnlyList<string>? Candidates = null,
+    string? ResolverOperation = null,
+    string? ResolverOutcome = null);
+
+internal sealed record SparkyDecisionPath(
+    bool ContentAvailable,
+    IReadOnlyList<SparkyDecisionPathNode> Nodes);
 
 internal sealed record SparkyTraceQuery(
     SparkyApiProfile Environment,
@@ -154,7 +191,8 @@ internal sealed record SparkyReplayOutput(
     string? EffectiveFocus = null,
     string? ResolverOutcome = null,
     string? ComparisonSummary = null,
-    SparkyLiveKnowledgeDiagnostics? LiveKnowledge = null);
+    SparkyLiveKnowledgeDiagnostics? LiveKnowledge = null,
+    IReadOnlyList<SparkyResolverEntityReference>? ResolverReferences = null);
 
 internal sealed record SparkyReplayProfileMetadata(
     string ModelId,

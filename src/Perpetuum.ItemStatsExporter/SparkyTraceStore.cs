@@ -69,7 +69,13 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     ContextSummary = null,
                     PendingClarification = null,
                     ComparisonDiagnostics = null,
-                    SelectedEvidence = null
+                    SelectedEvidence = null,
+                    RouteDecision = sourceEvent.RouteDecision is null
+                        ? null
+                        : sourceEvent.RouteDecision with { MatchedAliasPhrase = null },
+                    ResolverDiagnostics = sourceEvent.ResolverDiagnostics is null
+                        ? null
+                        : sourceEvent.ResolverDiagnostics with { References = null }
                 };
             string metadataHash = ComputeMetadataHash(storedEvent);
             await using var insert = connection.CreateCommand();
@@ -87,7 +93,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     ContextTurnsJson, ContextSummary, PendingClarificationJson, ComparisonDiagnosticsJson,
                     LiveKnowledgeProvider, LiveKnowledgeSchemaVersion, LiveKnowledgeHash,
                     LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness,
-                    SelectedEvidenceJson, MetadataHash)
+                    SelectedEvidenceJson, RouteDecisionJson, ResolverDiagnosticsJson, MetadataHash)
                 VALUES (
                     $environment, $eventId, $requestId, $source, $stage, $outcome, $recordedAtUtc,
                     $elapsedMilliseconds, $detailCode, $intent, $focus, $searchQuery,
@@ -100,7 +106,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     $contextTurnsJson, $contextSummary, $pendingClarificationJson, $comparisonDiagnosticsJson,
                     $liveKnowledgeProvider, $liveKnowledgeSchemaVersion, $liveKnowledgeHash,
                     $liveKnowledgeCaptureAgeMinutes, $liveKnowledgeFreshness,
-                    $selectedEvidenceJson, $metadataHash)
+                    $selectedEvidenceJson, $routeDecisionJson, $resolverDiagnosticsJson, $metadataHash)
                 ON CONFLICT(Environment, EventId) DO NOTHING;
                 """;
             BindEvent(insert, storedEvent, environment, metadataHash);
@@ -153,7 +159,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                    ComparisonSubjectCount, ComparisonAttributeCategory, ComparisonResultCategory,
                    ContextTurnsJson, ContextSummary, PendingClarificationJson, ComparisonDiagnosticsJson,
                    LiveKnowledgeProvider, LiveKnowledgeSchemaVersion, LiveKnowledgeHash,
-                   LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness, SelectedEvidenceJson
+                   LiveKnowledgeCaptureAgeMinutes, LiveKnowledgeFreshness, SelectedEvidenceJson,
+                   RouteDecisionJson, ResolverDiagnosticsJson
             FROM Trace
             WHERE Environment = $environment AND RequestId = $requestId
             ORDER BY RecordedAtUtc, EventId;
@@ -633,11 +640,17 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         clearContent.CommandText = """
             UPDATE Trace SET Question = NULL, Answer = NULL, SearchQuery = NULL, EntityCandidatesJson = NULL,
                 ContextTurnsJson = NULL, ContextSummary = NULL, PendingClarificationJson = NULL,
-                ComparisonDiagnosticsJson = NULL, SelectedEvidenceJson = NULL
+                ComparisonDiagnosticsJson = NULL, SelectedEvidenceJson = NULL,
+                RouteDecisionJson = CASE WHEN RouteDecisionJson IS NULL THEN NULL
+                    ELSE json_set(RouteDecisionJson, '$.matchedAliasPhrase', NULL) END,
+                ResolverDiagnosticsJson = CASE WHEN ResolverDiagnosticsJson IS NULL THEN NULL
+                    ELSE json_set(ResolverDiagnosticsJson, '$.references', NULL) END
             WHERE RecordedAtUtc < $contentCutoff AND
               (Question IS NOT NULL OR Answer IS NOT NULL OR SearchQuery IS NOT NULL OR EntityCandidatesJson IS NOT NULL OR
                ContextTurnsJson IS NOT NULL OR ContextSummary IS NOT NULL OR PendingClarificationJson IS NOT NULL OR
-               ComparisonDiagnosticsJson IS NOT NULL OR SelectedEvidenceJson IS NOT NULL)
+               ComparisonDiagnosticsJson IS NOT NULL OR SelectedEvidenceJson IS NOT NULL OR
+               json_extract(RouteDecisionJson, '$.matchedAliasPhrase') IS NOT NULL OR
+               json_extract(ResolverDiagnosticsJson, '$.references') IS NOT NULL)
               AND ($environment IS NULL OR Environment = $environment);
             """;
         clearContent.Parameters.AddWithValue("$contentCutoff", FormatTimestamp(now - contentRetention));
@@ -831,6 +844,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         EnsureColumn(connection, "Trace", "LiveKnowledgeCaptureAgeMinutes", "REAL NULL");
         EnsureColumn(connection, "Trace", "LiveKnowledgeFreshness", "TEXT NULL");
         EnsureColumn(connection, "Trace", "SelectedEvidenceJson", "TEXT NULL");
+        EnsureColumn(connection, "Trace", "RouteDecisionJson", "TEXT NULL");
+        EnsureColumn(connection, "Trace", "ResolverDiagnosticsJson", "TEXT NULL");
     }
 
     private static async Task InsertAuditAsync(
@@ -938,6 +953,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         command.Parameters.AddWithValue("$liveKnowledgeCaptureAgeMinutes", (object?)traceEvent.LiveKnowledgeCaptureAgeMinutes ?? DBNull.Value);
         command.Parameters.AddWithValue("$liveKnowledgeFreshness", (object?)traceEvent.LiveKnowledgeFreshness ?? DBNull.Value);
         command.Parameters.AddWithValue("$selectedEvidenceJson", (object?)SerializeNullable(traceEvent.SelectedEvidence) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$routeDecisionJson", (object?)SerializeNullable(traceEvent.RouteDecision) ?? DBNull.Value);
+        command.Parameters.AddWithValue("$resolverDiagnosticsJson", (object?)SerializeNullable(traceEvent.ResolverDiagnostics) ?? DBNull.Value);
         command.Parameters.AddWithValue("$metadataHash", metadataHash);
     }
 
@@ -986,7 +1003,9 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         ReadNullableString(reader, 41),
         reader.IsDBNull(42) ? null : reader.GetDouble(42),
         ReadNullableString(reader, 43),
-        DeserializeNullable<SparkySelectedKnowledgeEvidence[]>(reader, 44));
+        DeserializeNullable<SparkySelectedKnowledgeEvidence[]>(reader, 44),
+        DeserializeNullable<SparkyRouteDecisionDiagnostics>(reader, 45),
+        DeserializeNullable<SparkyResolverDiagnostics>(reader, 46));
 
     private static string ComputeMetadataHash(SparkyTraceEvent traceEvent)
     {
@@ -1028,7 +1047,9 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
             traceEvent.LiveKnowledgeSchemaVersion,
             traceEvent.LiveKnowledgeHash,
             traceEvent.LiveKnowledgeCaptureAgeMinutes,
-            traceEvent.LiveKnowledgeFreshness
+            traceEvent.LiveKnowledgeFreshness,
+            traceEvent.RouteDecision,
+            traceEvent.ResolverDiagnostics
         }, JsonOptions);
         try
         {

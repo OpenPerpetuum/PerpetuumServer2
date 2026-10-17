@@ -41,7 +41,8 @@ internal sealed class SparkyReplayAnswerer(SparkyServiceOptions defaults) : ISpa
         var router = new SparkyAnswerRouter(
             options,
             snapshot.Configuration.Retrieval,
-            snapshot.Configuration.PersonaStyle);
+            snapshot.Configuration.PersonaStyle,
+            knowledgeOverlays: snapshot.Configuration.KnowledgeOverlays);
         var answer = await router.AnswerAsync(
             question,
             interpretation,
@@ -76,7 +77,8 @@ internal sealed class SparkyReplayAnswerer(SparkyServiceOptions defaults) : ISpa
             answer.EffectiveFocus,
             answer.ResolverOutcome,
             FormatComparisonSummary(answer.ComparisonDiagnostics),
-            liveKnowledge?.Diagnostics);
+            liveKnowledge?.Diagnostics,
+            answer.ResolverDiagnostics?.References);
         return new SparkyReplayStep(output, SparkyConversationUpdateFactory.Create(question, interpretation, answer));
     }
 

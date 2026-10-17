@@ -5,5 +5,6 @@ namespace Perpetuum.Zones.NpcSystem.Presences.InterzonePresences
     public interface IInterzonePresenceConfigurationReader
     {
         IEnumerable<IInterzoneGroup> GetAll();
+        IReadOnlyList<IPresenceConfiguration> GetAllPresenceConfigurations();
     }
 }

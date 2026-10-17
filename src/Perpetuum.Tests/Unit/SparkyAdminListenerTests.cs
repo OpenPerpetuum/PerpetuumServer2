@@ -16,6 +16,30 @@ public sealed class SparkyAdminListenerTests
     private const string LiveToken = "sparky-live-token-that-is-at-least-32-characters-long";
 
     [Fact]
+    public void Glossary_explains_each_decision_path_code()
+    {
+        string[] codes =
+        [
+            "request_received", "request_queued", "request_rejected", "request_dropped", "request_status_unknown",
+            "ingress_not_observed", "interpretation_not_observed", "retrieval_not_observed",
+            "route_selected_by_model", "route_selected_by_fallback", "route_selected_by_alias", "route_selected_by_context",
+            "route_changed_by_scope_policy", "route_alias_excluded", "route_decision_unavailable",
+            "resolver_resolved", "resolver_not_found", "resolver_ambiguous", "resolver_unsupported",
+            "resolver_missing_evidence", "resolver_unavailable", "resolver_not_run", "retrieval_result_unavailable",
+            "answer_not_reached", "answer_generated", "answer_generation_failed", "delivery_not_observed",
+            "delivery_succeeded", "delivery_failed"
+        ];
+
+        var entries = SparkyAdminGlossary.GetEntries();
+
+        foreach (string code in codes)
+        {
+            Assert.Contains(entries, entry => entry.Category == "Decision path code" && entry.Term == code &&
+                !string.IsNullOrWhiteSpace(entry.Meaning) && !string.IsNullOrWhiteSpace(entry.WhenToUse));
+        }
+    }
+
+    [Fact]
     public async Task AdminApiRequiresItsOwnTokenAndDoesNotExposeGameApiRoutes()
     {
         int port = GetAvailablePort();
@@ -54,6 +78,22 @@ public sealed class SparkyAdminListenerTests
             ComparisonDiagnostics: new("Robot", [new("Kain", "conversation_context"), new("Tyrannos", "current_question")],
                 "maximum speed", "resolved", [new("Maximum speed", ["103.32", "93.6"], "kph", "9.72", "Kain")])),
             SparkyApiProfile.Dev, captureContent: true, TestContext.Current.CancellationToken);
+        await traceStore.AppendBatchAsync(
+        [
+            new SparkyTraceEvent(Guid.NewGuid(), traceRequestId, "AI", "interpretation", "completed", DateTimeOffset.UtcNow,
+                RouteDecision: new SparkyRouteDecisionDiagnostics("route_alias", "literal_alias_match", "robot stats")),
+            new SparkyTraceEvent(Guid.NewGuid(), traceRequestId, "AI", "retrieval", "completed", DateTimeOffset.UtcNow,
+                SelectedSourceIds: ["robot:kain"],
+                ResolverDiagnostics: new SparkyResolverDiagnostics("robot_stats", "robot", "resolved",
+                    References: [new("def_kain", "Kain")]))
+        ], SparkyApiProfile.Dev, captureContent: true, TestContext.Current.CancellationToken);
+        Guid uncapturedTraceId = Guid.NewGuid();
+        await traceStore.AppendAsync(new SparkyTraceEvent(
+            Guid.NewGuid(), uncapturedTraceId, "AI", "retrieval", "completed", DateTimeOffset.UtcNow,
+            ResolverDiagnostics: new SparkyResolverDiagnostics("item_stats", "item", "not_found",
+                References: [new("private_definition", "Private display")]),
+            RouteDecision: new SparkyRouteDecisionDiagnostics("route_alias", "literal_alias_match", "private phrase")),
+            SparkyApiProfile.Dev, captureContent: false, TestContext.Current.CancellationToken);
         var profileManager = new SparkyProfileManager(traceStore, new FakeBundleCatalog(bundle), options, bundle);
         await profileManager.InitializeAsync(TestContext.Current.CancellationToken);
         var tunnelStatuses = new SparkyTunnelStatusRegistry();
@@ -87,10 +127,48 @@ public sealed class SparkyAdminListenerTests
             Assert.Contains("test-model", health, StringComparison.Ordinal);
             Assert.DoesNotContain(AdminToken, health, StringComparison.Ordinal);
 
+            using var noTokenKnowledge = await client.GetAsync("admin/api/knowledge?environment=Dev", TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, noTokenKnowledge.StatusCode);
+            using var knowledge = await GetWithBearerAsync(client, "admin/api/knowledge?environment=Dev&kind=item&limit=1", AdminToken);
+            Assert.Equal(HttpStatusCode.OK, knowledge.StatusCode);
+            using var knowledgeJson = JsonDocument.Parse(await knowledge.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.Equal("Dev", knowledgeJson.RootElement.GetProperty("profile").GetString());
+            Assert.Equal("test-bundle-version", knowledgeJson.RootElement.GetProperty("bundleVersion").GetString());
+            Assert.Empty(knowledgeJson.RootElement.GetProperty("knowledgeOverlays").EnumerateArray());
+            Assert.Equal("English", knowledgeJson.RootElement.GetProperty("supportedLanguages")[0].GetProperty("name").GetString());
+            string knowledgeRevisionId = knowledgeJson.RootElement.GetProperty("revisionId").GetString()!;
+            Assert.False(string.IsNullOrWhiteSpace(knowledgeRevisionId));
+            using var knowledgeRecord = await GetWithBearerAsync(client,
+                $"admin/api/knowledge/item/def_test_item?environment=Dev&revisionId={Uri.EscapeDataString(knowledgeRevisionId)}&languageId=0", AdminToken);
+            Assert.Equal(HttpStatusCode.OK, knowledgeRecord.StatusCode);
+            string knowledgeRecordBody = await knowledgeRecord.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("def_test_item", knowledgeRecordBody, StringComparison.Ordinal);
+            Assert.Contains("generated item catalog", knowledgeRecordBody, StringComparison.Ordinal);
+            using var invalidKnowledgeLanguage = await GetWithBearerAsync(client,
+                $"admin/api/knowledge/item/def_test_item?environment=Dev&revisionId={Uri.EscapeDataString(knowledgeRevisionId)}&languageId=99", AdminToken);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidKnowledgeLanguage.StatusCode);
+            using var historicalKnowledge = await GetWithBearerAsync(client,
+                $"admin/api/knowledge?environment=Dev&revisionId={Uri.EscapeDataString(knowledgeRevisionId)}", AdminToken);
+            Assert.Equal(HttpStatusCode.OK, historicalKnowledge.StatusCode);
+            Assert.Contains(knowledgeRevisionId,
+                await historicalKnowledge.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+            using var crossProfileRevision = await GetWithBearerAsync(client,
+                $"admin/api/knowledge?environment=Live&revisionId={Uri.EscapeDataString(knowledgeRevisionId)}", AdminToken);
+            Assert.Equal(HttpStatusCode.NotFound, crossProfileRevision.StatusCode);
+            using var invalidKnowledgeBounds = await GetWithBearerAsync(client,
+                "admin/api/knowledge?environment=Dev&limit=51", AdminToken);
+            Assert.Equal(HttpStatusCode.BadRequest, invalidKnowledgeBounds.StatusCode);
+
             using var panel = await client.GetAsync("sparky-admin/", TestContext.Current.CancellationToken);
             Assert.Equal(HttpStatusCode.OK, panel.StatusCode);
             string panelHtml = await panel.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
             Assert.Contains("Sparky Admin", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("Knowledge explorer", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("knowledge-record-list", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("knowledge-overlay-list", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("Decision path", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("decision-path-list", panelHtml, StringComparison.Ordinal);
+            Assert.Contains("decision-path-glossary", panelHtml, StringComparison.Ordinal);
 
             using var gameHealth = await GetWithBearerAsync(client, "health", AdminToken);
             Assert.Equal(HttpStatusCode.NotFound, gameHealth.StatusCode);
@@ -100,6 +178,40 @@ public sealed class SparkyAdminListenerTests
 
             using var invalidFilter = await GetWithBearerAsync(client, "admin/api/traces?limit=1000", AdminToken);
             Assert.Equal(HttpStatusCode.BadRequest, invalidFilter.StatusCode);
+
+            using var noTokenTrace = await client.GetAsync($"admin/api/traces/{traceRequestId}?environment=Dev", TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, noTokenTrace.StatusCode);
+            using var gameTokenTrace = await GetWithBearerAsync(client, $"admin/api/traces/{traceRequestId}?environment=Dev", DevToken);
+            Assert.Equal(HttpStatusCode.Unauthorized, gameTokenTrace.StatusCode);
+            using var traceDetail = await GetWithBearerAsync(client, $"admin/api/traces/{traceRequestId}?environment=Dev", AdminToken);
+            Assert.Equal(HttpStatusCode.OK, traceDetail.StatusCode);
+            using var traceDetailJson = JsonDocument.Parse(await traceDetail.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+            Assert.True(traceDetailJson.RootElement.TryGetProperty("trace", out _));
+            Assert.True(traceDetailJson.RootElement.TryGetProperty("labels", out _));
+            Assert.Contains("decisionPath", traceDetailJson.RootElement.GetRawText(), StringComparison.Ordinal);
+            JsonElement evaluationSourceEvent = traceDetailJson.RootElement.GetProperty("trace").GetProperty("events")
+                .EnumerateArray().First(traceEvent => traceEvent.TryGetProperty("contextTurns", out _));
+            JsonElement capturedTurns = evaluationSourceEvent.GetProperty("contextTurns");
+            Assert.Equal("user", capturedTurns[0].GetProperty("role").GetString());
+            Assert.Equal("Kain top speed", capturedTurns[0].GetProperty("content").GetString());
+            Assert.Equal("assistant", capturedTurns[1].GetProperty("role").GetString());
+            Assert.Equal("Who is Theseus?", evaluationSourceEvent.GetProperty("question").GetString());
+
+            using var panelScript = await client.GetAsync("sparky-admin/app.js", TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, panelScript.StatusCode);
+            string panelScriptContent = await panelScript.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Assert.Contains("function capturedEvaluationQuestions(events)", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("historyQuestions.slice(-11)", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("evaluation-context-status", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("function knowledgeOverlayDraftConfiguration(details, revisionId, overlays)", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("function profileConfigurationOverlays(details)", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("output.effectiveIntent", panelScriptContent, StringComparison.Ordinal);
+            Assert.Contains("output.resolverReferences", panelScriptContent, StringComparison.Ordinal);
+            using var uncapturedTrace = await GetWithBearerAsync(client, $"admin/api/traces/{uncapturedTraceId}?environment=Dev", AdminToken);
+            string uncapturedBody = await uncapturedTrace.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(HttpStatusCode.OK, uncapturedTrace.StatusCode);
+            Assert.DoesNotContain("Private display", uncapturedBody, StringComparison.Ordinal);
+            Assert.DoesNotContain("private phrase", uncapturedBody, StringComparison.Ordinal);
 
             var activeConfiguration = (await profileManager.GetDetailsAsync(SparkyApiProfile.Dev, TestContext.Current.CancellationToken)).ActiveConfiguration!;
             using var directLiveDraft = await SendJsonWithBearerAsync(client, HttpMethod.Put, "admin/api/profiles/Live/draft", AdminToken,
@@ -209,8 +321,8 @@ public sealed class SparkyAdminListenerTests
             DateTimeOffset.UtcNow,
             new Dictionary<int, string>(),
             new Dictionary<string, string> { ["test"] = "test" }),
-        [],
-        [],
+        [new SparkySupportedLanguage(0, "English", "test-language", new Dictionary<string, string>())],
+        [new WeaponItem { DefinitionName = "def_test_item", DisplayName = "Test item" }],
         [],
         [],
         new SparkySearchIndex(new Dictionary<string, IReadOnlyList<int>>(), []));

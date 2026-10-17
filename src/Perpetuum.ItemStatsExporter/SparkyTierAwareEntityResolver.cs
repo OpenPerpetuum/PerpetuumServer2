@@ -24,7 +24,8 @@ internal static class SparkyTierAwareEntityResolver
         "a", "about", "also", "an", "and", "another", "are", "can", "could", "for", "full", "give", "how",
         "fit", "fits", "i", "is", "it", "its", "list", "me", "of", "on", "one", "other", "please", "previous", "recipe",
         "same", "show", "some", "stats", "tell", "the", "their", "them", "then", "these", "they", "this",
-        "those", "to", "what", "which", "who", "with", "would"
+        "those", "to", "what", "which", "who", "with", "would", "do", "does", "drop", "drops", "get",
+        "obtain", "find", "acquire", "where", "npc", "npcs", "creature", "creatures", "more", "most"
     };
 
     public static SparkyEntityResolutionResult Resolve(
@@ -303,23 +304,50 @@ internal static class SparkyTierAwareEntityResolver
             return 0;
         }
 
-        if (matchAliasWithinQuestion && ContainsSequence(queryTokens, aliasTokens))
+        IReadOnlyList<string> matchAliasTokens = aliasTokens;
+        IReadOnlyList<string> matchQueryTokens = queryTokens;
+        if (matchAliasWithinQuestion)
         {
-            return 100 + aliasTokens.Count;
+            matchAliasTokens = aliasTokens.Select(NormalizeEnglishPlural).ToArray();
+            matchQueryTokens = queryTokens.Select(NormalizeEnglishPlural).ToArray();
         }
 
-        if (aliasTokens.SequenceEqual(queryTokens, StringComparer.Ordinal))
+        if (matchAliasWithinQuestion && ContainsSequence(matchQueryTokens, matchAliasTokens))
+        {
+            return 100 + matchAliasTokens.Count;
+        }
+
+        if (matchAliasTokens.SequenceEqual(matchQueryTokens, StringComparer.Ordinal))
         {
             return 3;
         }
 
-        if (ContainsSequence(aliasTokens, queryTokens))
+        if (ContainsSequence(matchAliasTokens, matchQueryTokens))
         {
             return 2;
         }
 
-        var aliasTokenSet = new HashSet<string>(aliasTokens, StringComparer.Ordinal);
-        return queryTokens.All(aliasTokenSet.Contains) ? 1 : 0;
+        var aliasTokenSet = new HashSet<string>(matchAliasTokens, StringComparer.Ordinal);
+        return matchQueryTokens.All(aliasTokenSet.Contains) ? 1 : 0;
+    }
+
+    private static string NormalizeEnglishPlural(string token)
+    {
+        if (token.Length > 4 && token.EndsWith("ies", StringComparison.Ordinal))
+            return token[..^3] + "y";
+        if (token.Length > 4 &&
+            (token.EndsWith("ches", StringComparison.Ordinal) ||
+             token.EndsWith("shes", StringComparison.Ordinal) ||
+             token.EndsWith("sses", StringComparison.Ordinal) ||
+             token.EndsWith("xes", StringComparison.Ordinal) ||
+             token.EndsWith("zes", StringComparison.Ordinal)))
+            return token[..^2];
+        if (token.Length > 3 && token.EndsWith('s') &&
+            !token.EndsWith("ss", StringComparison.Ordinal) &&
+            !token.EndsWith("us", StringComparison.Ordinal) &&
+            !token.EndsWith("is", StringComparison.Ordinal))
+            return token[..^1];
+        return token;
     }
 
     private static bool ContainsSequence(IReadOnlyList<string> source, IReadOnlyList<string> sequence)

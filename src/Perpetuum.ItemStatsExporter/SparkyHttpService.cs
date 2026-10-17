@@ -29,6 +29,7 @@ internal static class SparkyHttpService
         CancellationToken cancellationToken)
     {
         SparkyTraceStore? traceStore = null;
+        Exception? traceStoreInitializationError = null;
         var commonApplicationData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrWhiteSpace(commonApplicationData))
             commonApplicationData = Path.Combine(Path.GetPathRoot(Environment.CurrentDirectory) ?? string.Empty, "ProgramData");
@@ -41,9 +42,10 @@ internal static class SparkyHttpService
         {
             traceStore = new SparkyTraceStore(traceDatabasePath);
         }
-        catch
+        catch (Exception exception)
         {
             // Tracing is intentionally optional for answering; the listener still starts.
+            traceStoreInitializationError = exception;
         }
 
         SparkyLiveKnowledgeCatalog? liveKnowledgeCatalog = null;
@@ -66,13 +68,15 @@ internal static class SparkyHttpService
             Program.ReadKnowledgeBundle);
         var profileManager = new SparkyProfileManager(traceStore, bundleCatalog, options, bundle);
         bool profileStorageFallback = false;
+        Exception? profileStorageInitializationError = null;
         try
         {
             await profileManager.InitializeAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (Exception exception)
         {
             profileStorageFallback = true;
+            profileStorageInitializationError = exception;
             profileManager = new SparkyProfileManager(null, bundleCatalog, options, bundle);
             await profileManager.InitializeAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -136,7 +140,8 @@ internal static class SparkyHttpService
         var logger = app.Logger;
         if (traceStore is null)
         {
-            logger.LogError("Sparky trace storage could not be initialized; answering remains enabled, but trace uploads and request history are unavailable.");
+            logger.LogError(traceStoreInitializationError,
+                "Sparky trace/profile storage could not be initialized; answering remains enabled, but profile revisions may not persist and trace uploads/history are unavailable.");
         }
         if (liveKnowledgeCatalog is null)
         {
@@ -145,7 +150,10 @@ internal static class SparkyHttpService
                 "Sparky live-knowledge storage could not be initialized; current and historical live facts are unavailable, but ordinary answers remain enabled.");
         }
         if (profileStorageFallback)
-            logger.LogError("Sparky profile storage could not be initialized; the service is using in-memory legacy Dev settings and profile edits will not persist.");
+            logger.LogError(profileStorageInitializationError,
+                "Sparky profile storage could not be initialized; the service is using in-memory legacy Dev settings and profile edits will not persist.");
+        foreach (string diagnostic in profileManager.InitializationDiagnostics)
+            logger.LogError("Sparky profile startup diagnostic: {Diagnostic}", diagnostic);
 
         var credentialResolver = options.CreateApiCredentialResolver();
         var concurrencyLimiter = new SparkyConcurrencyLimiter();
@@ -426,7 +434,8 @@ internal static class SparkyHttpService
                     var answerRouter = new SparkyAnswerRouter(
                         requestOptions,
                         activeSnapshot.Configuration.Retrieval,
-                        activeSnapshot.Configuration.PersonaStyle);
+                        activeSnapshot.Configuration.PersonaStyle,
+                        knowledgeOverlays: activeSnapshot.Configuration.KnowledgeOverlays);
                     var interpretation = await interpreter.InterpretAsync(
                         question,
                         requestBundle.Languages,
@@ -443,7 +452,7 @@ internal static class SparkyHttpService
                             "interpretation",
                             "completed",
                             intent: interpretation.Intent.ToString(),
-                            focus: interpretation.RobotFocus?.ToString() ?? interpretation.CatalogFocus?.ToString() ?? interpretation.SmallTalkKind?.ToString(),
+                            focus: GetInterpretationFocus(interpretation),
                             searchQuery: interpretation.EnglishSearchQuery,
                             entityCandidates: interpretation.MentionedEntities,
                             question: question,
@@ -458,7 +467,8 @@ internal static class SparkyHttpService
                             contextBudgetTrimmed: contextBudgetTrimmed,
                             contextTurns: boundedConversation.Turns,
                             contextSummary: boundedConversation.Summary,
-                            pendingClarification: boundedConversation.PendingClarification),
+                            pendingClarification: boundedConversation.PendingClarification,
+                            routeDecision: interpretation.RouteDecision),
                         profile,
                         options,
                         logger,
@@ -490,7 +500,7 @@ internal static class SparkyHttpService
                             "retrieval",
                             "completed",
                             intent: interpretation.Intent.ToString(),
-                            focus: interpretation.RobotFocus?.ToString() ?? interpretation.CatalogFocus?.ToString() ?? interpretation.SmallTalkKind?.ToString(),
+                            focus: GetInterpretationFocus(interpretation),
                             searchQuery: answer.EnglishSearchQuery ?? interpretation.EnglishSearchQuery,
                             entityCandidates: interpretation.MentionedEntities,
                             selectedSourceIds: answer.SelectedSourceIds,
@@ -513,6 +523,7 @@ internal static class SparkyHttpService
                             contextSummary: boundedConversation.Summary,
                             pendingClarification: boundedConversation.PendingClarification,
                             liveKnowledge: liveKnowledgeView?.Diagnostics,
+                            resolverDiagnostics: answer.ResolverDiagnostics,
                             bundleVersion: requestBundle.Manifest.BundleVersion,
                             configRevision: activeSnapshot.RevisionId),
                         profile,
@@ -528,7 +539,7 @@ internal static class SparkyHttpService
                             answer.Status,
                             elapsedMilliseconds: timer.ElapsedMilliseconds,
                             intent: interpretation.Intent.ToString(),
-                            focus: interpretation.RobotFocus?.ToString() ?? interpretation.CatalogFocus?.ToString() ?? interpretation.SmallTalkKind?.ToString(),
+                            focus: GetInterpretationFocus(interpretation),
                             searchQuery: answer.EnglishSearchQuery ?? interpretation.EnglishSearchQuery,
                             entityCandidates: interpretation.MentionedEntities,
                             selectedSourceIds: answer.SelectedSourceIds,
@@ -547,6 +558,8 @@ internal static class SparkyHttpService
                             finishStatus: answer.FinishStatus,
                             answerTemperature: requestOptions.AnswerTemperature,
                             answerTopP: requestOptions.AnswerTopP,
+                            routeDecision: interpretation.RouteDecision,
+                            resolverDiagnostics: answer.ResolverDiagnostics,
                             conversationHistoryTurns: requestOptions.ConversationHistoryTurns,
                             conversationHistoryCharacters: requestOptions.ConversationHistoryCharacters,
                             contextMessageCount: actualContextMessageCount,
@@ -837,6 +850,13 @@ internal static class SparkyHttpService
         }
     }
 
+    private static string? GetInterpretationFocus(SparkyQuestionInterpretation interpretation) =>
+        interpretation.NpcFocus?.ToString() ??
+        interpretation.ItemFocus?.ToString() ??
+        interpretation.RobotFocus?.ToString() ??
+        interpretation.CatalogFocus?.ToString() ??
+        interpretation.SmallTalkKind?.ToString();
+
     private static SparkyTraceEvent CreateAiEvent(
         Guid requestId,
         string stage,
@@ -874,7 +894,9 @@ internal static class SparkyHttpService
         string? contextSummary = null,
         SparkyPendingClarification? pendingClarification = null,
         SparkyComparisonDiagnostics? comparisonDiagnostics = null,
-        SparkyLiveKnowledgeDiagnostics? liveKnowledge = null) => new(
+        SparkyLiveKnowledgeDiagnostics? liveKnowledge = null,
+        SparkyRouteDecisionDiagnostics? routeDecision = null,
+        SparkyResolverDiagnostics? resolverDiagnostics = null) => new(
             Guid.NewGuid(),
             requestId,
             "AI",
@@ -918,7 +940,9 @@ internal static class SparkyHttpService
             LiveKnowledgeSchemaVersion: liveKnowledge?.SchemaVersion,
             LiveKnowledgeHash: liveKnowledge?.ContentHash,
             LiveKnowledgeCaptureAgeMinutes: liveKnowledge?.CaptureAgeMinutes,
-            LiveKnowledgeFreshness: liveKnowledge?.Freshness);
+            LiveKnowledgeFreshness: liveKnowledge?.Freshness,
+            RouteDecision: routeDecision,
+            ResolverDiagnostics: resolverDiagnostics);
 
     private static int GetContextCharacterCount(SparkyBoundedConversationContext context)
     {

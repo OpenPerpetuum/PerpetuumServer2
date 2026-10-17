@@ -8,6 +8,7 @@ internal enum SparkyIntent
 {
     StructuredItem,
     StructuredRobot,
+    StructuredNpc,
     StructuredModuleCatalog,
     MechanicsLore,
     Combined,
@@ -36,7 +37,10 @@ internal sealed record SparkyQuestionInterpretation(
     string? SelectedCandidate = null,
     string? RequestedAnswerType = null,
     string? ContextSummary = null,
-    SparkyComparisonIntent? Comparison = null);
+    SparkyComparisonIntent? Comparison = null,
+    SparkyNpcQuestionFocus? NpcFocus = null,
+    SparkyItemQuestionFocus? ItemFocus = null,
+    SparkyRouteDecisionDiagnostics? RouteDecision = null);
 
 internal sealed class SparkyQuestionInterpreter
 {
@@ -48,14 +52,14 @@ internal sealed class SparkyQuestionInterpreter
         The current player message takes precedence when it conflicts with older dialogue context. Use history only
         to resolve follow-ups such as pronouns, omitted subjects, answer type, or a short choice after a clarification.
         Return exactly one JSON object with these fields:
-        {"languageId": 0, "intent": "StructuredItem", "scope": "Game", "englishSearchQuery": "contextualized item stats question", "requestedAnswerType": "Stats", "selectedCandidate": null, "followUpAction": "Continue", "contextSummary": null, "robotFocus": null, "catalogFocus": null, "smallTalkKind": null, "mentionedEntities": [], "comparison": null}
+        {"languageId": 0, "intent": "StructuredItem", "scope": "Game", "englishSearchQuery": "contextualized item stats question", "requestedAnswerType": "Stats", "selectedCandidate": null, "followUpAction": "Continue", "contextSummary": null, "robotFocus": null, "npcFocus": null, "itemFocus": null, "catalogFocus": null, "smallTalkKind": null, "mentionedEntities": [], "comparison": null}
 
         Choose languageId only from the supplied supported language list. Detect the language of the player's
         natural-language words, even when a proper item name is English. Use the prior language only if the
         current message is too short or ambiguous to identify its language; a clear language switch wins.
 
-        intent must be exactly one of: StructuredItem, StructuredRobot, StructuredModuleCatalog, MechanicsLore, Combined, SmallTalk, Unsupported.
-        StructuredItem means a question about item identity, stats, compatible ammunition, a recipe, or materials.
+        intent must be exactly one of: StructuredItem, StructuredRobot, StructuredNpc, StructuredModuleCatalog, MechanicsLore, Combined, SmallTalk, Unsupported.
+        StructuredItem means a question about item identity, stats, compatible ammunition, a recipe, materials, or configured acquisition origins.
         StructuredRobot means a question about a robot definition's assembled stats, component breakdown,
         chassis extension bonuses, or which named module is statically compatible with that robot. Use this
         route for named robot models; do not classify them as ordinary items. For StructuredRobot, set robotFocus
@@ -73,6 +77,12 @@ internal sealed class SparkyQuestionInterpreter
         ModuleCompatibility only when the player asks
         whether a named module fits or is compatible with a named robot. Set robotFocus to
         null for every other intent. The focus is only a topic label; it does not supply facts or identifiers.
+        StructuredNpc means a question about a named NPC's initialized stats, configured loot, configured spawn regions,
+        or a comparison between named NPCs. Set npcFocus to exactly Stats, Loot, SpawnRegions, or CompareStats.
+        For StructuredItem acquisition questions such as "where can I get X?" set itemFocus=AcquisitionOrigins;
+        "which NPC drops X?" uses itemFocus=NpcLootSources; and "which NPC drops the most X?" uses
+        itemFocus=HighestNpcLoot. Set itemFocus to null for ordinary item stats, recipes, and other intents.
+        For every non-NPC intent, set npcFocus to null. These focus values are topic proposals only and never facts.
         StructuredModuleCatalog means a request to list known modules from an explicit game category. Set
         catalogFocus to exactly Lasers for a laser module catalog request and null otherwise. For every other
         intent, set catalogFocus to null.
@@ -91,11 +101,12 @@ internal sealed class SparkyQuestionInterpreter
         one of the supplied pending candidate names, set SelectCandidate and copy that exact candidate string to
         selectedCandidate. Never invent, normalize, abbreviate, or infer a candidate. If no exact candidate is
         selected, set selectedCandidate to null. When a clarification is still needed, use Clarify.
-        requestedAnswerType is one of Stats, Recipe, FullRecipe, Ammo, Components, Compatibility, Lore, General, or null.
+        requestedAnswerType is one of Stats, Recipe, FullRecipe, Ammo, Components, Compatibility, NpcStats,
+        NpcLoot, NpcSpawnRegions, ItemOrigins, NpcLootSources, HighestNpcLoot, Lore, General, or null.
         englishSearchQuery must resolve the current turn using context but should contain no claims or facts.
         When priorTurns contains 8 turns, contextSummary may contain a neutral dialogue-only summary of at most
         700 characters; otherwise set it to null. The summary must not introduce game facts or personal profile data.
-        For StructuredItem, StructuredRobot, StructuredModuleCatalog, MechanicsLore, and Combined, give a concise English search query of at most 160 characters.
+        For StructuredItem, StructuredRobot, StructuredNpc, StructuredModuleCatalog, MechanicsLore, and Combined, give a concise English search query of at most 160 characters.
         For SmallTalk, also set smallTalkKind to exactly Greeting, Acknowledgement, Thanks, or Banter.
         For other intents, set smallTalkKind and englishSearchQuery to null.
         Always set mentionedEntities to an array of up to eight named game entities explicitly referred to by the
@@ -126,7 +137,9 @@ internal sealed class SparkyQuestionInterpreter
         int fallbackLanguageId = GetFallbackLanguageId(supportedLanguages, contextLanguageId);
         if (supportedLanguages.Count == 0)
         {
-            return ApplyScopePolicy(question, ApplyRouteAliases(question, new SparkyQuestionInterpretation(0, SparkyIntent.Unsupported, null), routeAliases));
+            return ApplyScopePolicy(question, ApplyRouteAliases(question, WithBaseDecision(
+                new SparkyQuestionInterpretation(0, SparkyIntent.Unsupported, null),
+                modelSucceeded: false), routeAliases));
         }
 
         var payload = new
@@ -188,12 +201,16 @@ internal sealed class SparkyQuestionInterpreter
         using var responseJson = JsonDocument.Parse(await response.Content.ReadAsStringAsync(linkedCancellation.Token).ConfigureAwait(false));
         if (!TryReadAssistantContent(responseJson.RootElement, out string? content))
         {
-            return ApplyScopePolicy(question, ApplyRouteAliases(question, new SparkyQuestionInterpretation(fallbackLanguageId, SparkyIntent.Unsupported, null), routeAliases));
+            return ApplyScopePolicy(question, ApplyRouteAliases(question, WithBaseDecision(
+                new SparkyQuestionInterpretation(fallbackLanguageId, SparkyIntent.Unsupported, null),
+                modelSucceeded: false), routeAliases));
         }
 
         if (content is null || !TryParseInterpretation(content, supportedLanguages, fallbackLanguageId, out var interpretation))
         {
-            return ApplyScopePolicy(question, ApplyRouteAliases(question, new SparkyQuestionInterpretation(fallbackLanguageId, SparkyIntent.Unsupported, null), routeAliases));
+            return ApplyScopePolicy(question, ApplyRouteAliases(question, WithBaseDecision(
+                new SparkyQuestionInterpretation(fallbackLanguageId, SparkyIntent.Unsupported, null),
+                modelSucceeded: false), routeAliases));
         }
 
         if (contextTurns is { Count: >= 8 } && interpretation.ContextSummary is null)
@@ -202,18 +219,44 @@ internal sealed class SparkyQuestionInterpreter
             interpretation = interpretation with { ContextSummary = contextSummary };
         }
 
-        return ApplyScopePolicy(question, ApplyRouteAliases(question, interpretation, routeAliases));
+        return ApplyScopePolicy(question, ApplyRouteAliases(question, WithBaseDecision(interpretation, modelSucceeded: true), routeAliases));
     }
 
-    private static SparkyQuestionInterpretation ApplyScopePolicy(string question, SparkyQuestionInterpretation interpretation) =>
-        interpretation with
+    private static SparkyQuestionInterpretation WithBaseDecision(
+        SparkyQuestionInterpretation interpretation,
+        bool modelSucceeded)
+    {
+        bool isContextFollowUp = interpretation.FollowUpAction != SparkyFollowUpAction.None;
+        return interpretation with
         {
-            Scope = SparkyScopePolicy.Classify(
-                question,
-                interpretation.Intent,
-                interpretation.Scope,
-                interpretation.EnglishSearchQuery)
+            RouteDecision = isContextFollowUp
+                ? new SparkyRouteDecisionDiagnostics("context_follow_up", "context_follow_up")
+                : modelSucceeded
+                    ? new SparkyRouteDecisionDiagnostics("model", "model_interpretation")
+                    : new SparkyRouteDecisionDiagnostics("fallback", "deterministic_fallback")
         };
+    }
+
+    private static SparkyQuestionInterpretation ApplyScopePolicy(string question, SparkyQuestionInterpretation interpretation)
+    {
+        SparkyConversationScope scope = SparkyScopePolicy.Classify(
+            question,
+            interpretation.Intent,
+            interpretation.Scope,
+            interpretation.EnglishSearchQuery);
+        if (scope == interpretation.Scope)
+            return interpretation;
+
+        SparkyRouteDecisionDiagnostics? previous = interpretation.RouteDecision;
+        return interpretation with
+        {
+            Scope = scope,
+            RouteDecision = new SparkyRouteDecisionDiagnostics(
+                "scope_policy",
+                "scope_policy_override",
+                previous?.MatchedAliasPhrase)
+        };
+    }
 
     internal static SparkyQuestionInterpretation ApplyRouteAliases(
         string question,
@@ -224,16 +267,31 @@ internal sealed class SparkyQuestionInterpreter
         if (normalizedQuestion.Length == 0 || routeAliases is null)
             return interpretation;
 
-        SparkyRouteAlias? selected = routeAliases
+        SparkyRouteAlias[] languageMatches = routeAliases
             .Where(alias => alias.LanguageId is null || alias.LanguageId == interpretation.LanguageId)
             .Where(alias => PhraseOccurs(normalizedQuestion, NormalizeForAlias(alias.Phrase)))
-            .Where(alias => alias.ExcludedPhrases is null ||
-                            !alias.ExcludedPhrases.Any(exclusion => PhraseOccurs(normalizedQuestion, NormalizeForAlias(exclusion))))
             .OrderByDescending(alias => alias.Priority)
             .ThenByDescending(alias => NormalizeForAlias(alias.Phrase).Length)
-            .FirstOrDefault();
+            .ToArray();
+        SparkyRouteAlias? selected = languageMatches.FirstOrDefault(alias => alias.ExcludedPhrases is null ||
+            !alias.ExcludedPhrases.Any(exclusion => PhraseOccurs(normalizedQuestion, NormalizeForAlias(exclusion))));
         if (selected is null)
+        {
+            SparkyRouteAlias? excluded = languageMatches.FirstOrDefault(alias => alias.ExcludedPhrases is not null &&
+                alias.ExcludedPhrases.Any(exclusion => PhraseOccurs(normalizedQuestion, NormalizeForAlias(exclusion))));
+            if (excluded is not null && interpretation.RouteDecision is { } previous)
+            {
+                return interpretation with
+                {
+                    RouteDecision = previous with
+                    {
+                        ReasonCode = "excluded_alias_phrase",
+                        MatchedAliasPhrase = excluded.Phrase
+                    }
+                };
+            }
             return interpretation;
+        }
 
         return interpretation with
         {
@@ -244,9 +302,14 @@ internal sealed class SparkyQuestionInterpreter
             CatalogFocus = selected.Intent == SparkyIntent.StructuredModuleCatalog
                 ? interpretation.CatalogFocus ?? SparkyModuleCatalogFocus.Lasers
                 : null,
+            NpcFocus = selected.Intent == SparkyIntent.StructuredNpc
+                ? interpretation.NpcFocus ?? SparkyNpcQuestionFocus.Stats
+                : null,
+            ItemFocus = selected.Intent == SparkyIntent.StructuredItem ? interpretation.ItemFocus : null,
             SmallTalkKind = selected.Intent == SparkyIntent.SmallTalk
                 ? interpretation.SmallTalkKind ?? SparkySmallTalkKind.Banter
-                : null
+                : null,
+            RouteDecision = new SparkyRouteDecisionDiagnostics("route_alias", "literal_alias_match", selected.Phrase)
         };
     }
 
@@ -349,7 +412,7 @@ internal sealed class SparkyQuestionInterpreter
 
             if (requestedAnswerType is not null)
             {
-                string[] supportedAnswerTypes = ["Stats", "Recipe", "FullRecipe", "Ammo", "Components", "Compatibility", "Lore", "General"];
+                string[] supportedAnswerTypes = ["Stats", "Recipe", "FullRecipe", "Ammo", "Components", "Compatibility", "NpcStats", "NpcLoot", "NpcSpawnRegions", "ItemOrigins", "NpcLootSources", "HighestNpcLoot", "Lore", "General"];
                 requestedAnswerType = supportedAnswerTypes.FirstOrDefault(value =>
                     string.Equals(value, requestedAnswerType, StringComparison.OrdinalIgnoreCase));
                 if (requestedAnswerType is null)
@@ -375,7 +438,7 @@ internal sealed class SparkyQuestionInterpreter
                 return false;
             }
 
-            if (intent is SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
+            if (intent is SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc or SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
             {
                 if (string.IsNullOrWhiteSpace(englishSearchQuery) ||
                     englishSearchQuery.Length > MaxSearchQueryCharacters ||
@@ -432,6 +495,22 @@ internal sealed class SparkyQuestionInterpreter
                 catalogFocus = parsedCatalogFocus;
             }
 
+            SparkyNpcQuestionFocus? npcFocus = null;
+            if (intent == SparkyIntent.StructuredNpc)
+            {
+                if (!TryReadEnum(root, "npcFocus", out SparkyNpcQuestionFocus parsedNpcFocus))
+                    return false;
+                npcFocus = parsedNpcFocus;
+            }
+
+            SparkyItemQuestionFocus? itemFocus = null;
+            if (intent == SparkyIntent.StructuredItem)
+            {
+                if (!TryReadNullableEnum(root, "itemFocus", out SparkyItemQuestionFocus? parsedItemFocus))
+                    return false;
+                itemFocus = parsedItemFocus;
+            }
+
             var mentionedEntities = new List<string>();
             if (!root.TryGetProperty("mentionedEntities", out var entitiesElement) ||
                 entitiesElement.ValueKind != JsonValueKind.Array || entitiesElement.GetArrayLength() > 8)
@@ -476,7 +555,9 @@ internal sealed class SparkyQuestionInterpreter
                 selectedCandidate,
                 requestedAnswerType,
                 contextSummary,
-                comparison);
+                comparison,
+                npcFocus,
+                itemFocus);
             return true;
         }
         catch (JsonException)
@@ -497,7 +578,7 @@ internal sealed class SparkyQuestionInterpreter
         }
 
         if (element.ValueKind != JsonValueKind.Object ||
-            intent is not (SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot) ||
+            intent is not (SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc) ||
             !element.TryGetProperty("isComparison", out JsonElement comparisonElement) ||
             comparisonElement.ValueKind != JsonValueKind.True ||
             !element.TryGetProperty("isContextual", out JsonElement contextualElement) ||
@@ -556,6 +637,23 @@ internal sealed class SparkyQuestionInterpreter
                Enum.GetNames<TEnum>().Contains(element.GetString(), StringComparer.OrdinalIgnoreCase) &&
                Enum.TryParse(element.GetString(), ignoreCase: true, out value) &&
                Enum.IsDefined(value);
+    }
+
+    private static bool TryReadNullableEnum<TEnum>(JsonElement root, string propertyName, out TEnum? value)
+        where TEnum : struct, Enum
+    {
+        value = null;
+        if (!root.TryGetProperty(propertyName, out JsonElement element))
+            return false;
+        if (element.ValueKind == JsonValueKind.Null)
+            return true;
+        if (element.ValueKind != JsonValueKind.String ||
+            !Enum.GetNames<TEnum>().Contains(element.GetString(), StringComparer.OrdinalIgnoreCase) ||
+            !Enum.TryParse(element.GetString(), ignoreCase: true, out TEnum parsed) ||
+            !Enum.IsDefined(parsed))
+            return false;
+        value = parsed;
+        return true;
     }
 
     private static bool TryReadNullableString(JsonElement root, string propertyName, out string? value)
