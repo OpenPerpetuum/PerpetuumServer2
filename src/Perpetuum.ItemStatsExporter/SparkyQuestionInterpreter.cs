@@ -9,6 +9,7 @@ internal enum SparkyIntent
     StructuredItem,
     StructuredRobot,
     StructuredNpc,
+    StructuredExtension,
     StructuredModuleCatalog,
     MechanicsLore,
     Combined,
@@ -40,7 +41,8 @@ internal sealed record SparkyQuestionInterpretation(
     SparkyComparisonIntent? Comparison = null,
     SparkyNpcQuestionFocus? NpcFocus = null,
     SparkyItemQuestionFocus? ItemFocus = null,
-    SparkyRouteDecisionDiagnostics? RouteDecision = null);
+    SparkyRouteDecisionDiagnostics? RouteDecision = null,
+    SparkyExtensionQuestionFocus? ExtensionFocus = null);
 
 internal sealed class SparkyQuestionInterpreter
 {
@@ -52,13 +54,13 @@ internal sealed class SparkyQuestionInterpreter
         The current player message takes precedence when it conflicts with older dialogue context. Use history only
         to resolve follow-ups such as pronouns, omitted subjects, answer type, or a short choice after a clarification.
         Return exactly one JSON object with these fields:
-        {"languageId": 0, "intent": "StructuredItem", "scope": "Game", "englishSearchQuery": "contextualized item stats question", "requestedAnswerType": "Stats", "selectedCandidate": null, "followUpAction": "Continue", "contextSummary": null, "robotFocus": null, "npcFocus": null, "itemFocus": null, "catalogFocus": null, "smallTalkKind": null, "mentionedEntities": [], "comparison": null}
+        {"languageId": 0, "intent": "StructuredItem", "scope": "Game", "englishSearchQuery": "contextualized item stats question", "requestedAnswerType": "Stats", "selectedCandidate": null, "followUpAction": "Continue", "contextSummary": null, "robotFocus": null, "npcFocus": null, "extensionFocus": null, "itemFocus": null, "catalogFocus": null, "smallTalkKind": null, "mentionedEntities": [], "comparison": null}
 
         Choose languageId only from the supplied supported language list. Detect the language of the player's
         natural-language words, even when a proper item name is English. Use the prior language only if the
         current message is too short or ambiguous to identify its language; a clear language switch wins.
 
-        intent must be exactly one of: StructuredItem, StructuredRobot, StructuredNpc, StructuredModuleCatalog, MechanicsLore, Combined, SmallTalk, Unsupported.
+        intent must be exactly one of: StructuredItem, StructuredRobot, StructuredNpc, StructuredExtension, StructuredModuleCatalog, MechanicsLore, Combined, SmallTalk, Unsupported.
         StructuredItem means a question about item identity, stats, compatible ammunition, a recipe, materials, or configured acquisition origins.
         StructuredRobot means a question about a robot definition's assembled stats, component breakdown,
         chassis extension bonuses, or which named module is statically compatible with that robot. Use this
@@ -79,6 +81,11 @@ internal sealed class SparkyQuestionInterpreter
         null for every other intent. The focus is only a topic label; it does not supply facts or identifiers.
         StructuredNpc means a question about a named NPC's initialized stats, configured loot, configured spawn regions,
         or a comparison between named NPCs. Set npcFocus to exactly Stats, Loot, SpawnRegions, or CompareStats.
+        StructuredExtension means a question about a named player-visible extension, its description, rank, aggregate
+        effect, prerequisites, or a comparison between named extensions. Set extensionFocus to exactly Details,
+        Effect, Prerequisites, or Compare. Use Effect for per-level or affected-field questions and Prerequisites
+        when asking what must be learned first. For a field search such as "which extension improves remote control
+        range?", use Effect even when no extension name is supplied. Do not use this route for robot chassis bonuses.
         For StructuredItem acquisition questions such as "where can I get X?" set itemFocus=AcquisitionOrigins;
         "which NPC drops X?" uses itemFocus=NpcLootSources; and "which NPC drops the most X?" uses
         itemFocus=HighestNpcLoot. Set itemFocus to null for ordinary item stats, recipes, and other intents.
@@ -102,11 +109,12 @@ internal sealed class SparkyQuestionInterpreter
         selectedCandidate. Never invent, normalize, abbreviate, or infer a candidate. If no exact candidate is
         selected, set selectedCandidate to null. When a clarification is still needed, use Clarify.
         requestedAnswerType is one of Stats, Recipe, FullRecipe, Ammo, Components, Compatibility, NpcStats,
-        NpcLoot, NpcSpawnRegions, ItemOrigins, NpcLootSources, HighestNpcLoot, Lore, General, or null.
+        NpcLoot, NpcSpawnRegions, ExtensionDetails, ExtensionEffect, ExtensionPrerequisites, ItemOrigins,
+        NpcLootSources, HighestNpcLoot, Lore, General, or null.
         englishSearchQuery must resolve the current turn using context but should contain no claims or facts.
         When priorTurns contains 8 turns, contextSummary may contain a neutral dialogue-only summary of at most
         700 characters; otherwise set it to null. The summary must not introduce game facts or personal profile data.
-        For StructuredItem, StructuredRobot, StructuredNpc, StructuredModuleCatalog, MechanicsLore, and Combined, give a concise English search query of at most 160 characters.
+        For StructuredItem, StructuredRobot, StructuredNpc, StructuredExtension, StructuredModuleCatalog, MechanicsLore, and Combined, give a concise English search query of at most 160 characters.
         For SmallTalk, also set smallTalkKind to exactly Greeting, Acknowledgement, Thanks, or Banter.
         For other intents, set smallTalkKind and englishSearchQuery to null.
         Always set mentionedEntities to an array of up to eight named game entities explicitly referred to by the
@@ -305,6 +313,9 @@ internal sealed class SparkyQuestionInterpreter
             NpcFocus = selected.Intent == SparkyIntent.StructuredNpc
                 ? interpretation.NpcFocus ?? SparkyNpcQuestionFocus.Stats
                 : null,
+            ExtensionFocus = selected.Intent == SparkyIntent.StructuredExtension
+                ? interpretation.ExtensionFocus ?? SparkyExtensionQuestionFocus.Details
+                : null,
             ItemFocus = selected.Intent == SparkyIntent.StructuredItem ? interpretation.ItemFocus : null,
             SmallTalkKind = selected.Intent == SparkyIntent.SmallTalk
                 ? interpretation.SmallTalkKind ?? SparkySmallTalkKind.Banter
@@ -412,7 +423,7 @@ internal sealed class SparkyQuestionInterpreter
 
             if (requestedAnswerType is not null)
             {
-                string[] supportedAnswerTypes = ["Stats", "Recipe", "FullRecipe", "Ammo", "Components", "Compatibility", "NpcStats", "NpcLoot", "NpcSpawnRegions", "ItemOrigins", "NpcLootSources", "HighestNpcLoot", "Lore", "General"];
+                string[] supportedAnswerTypes = ["Stats", "Recipe", "FullRecipe", "Ammo", "Components", "Compatibility", "NpcStats", "NpcLoot", "NpcSpawnRegions", "ExtensionDetails", "ExtensionEffect", "ExtensionPrerequisites", "ItemOrigins", "NpcLootSources", "HighestNpcLoot", "Lore", "General"];
                 requestedAnswerType = supportedAnswerTypes.FirstOrDefault(value =>
                     string.Equals(value, requestedAnswerType, StringComparison.OrdinalIgnoreCase));
                 if (requestedAnswerType is null)
@@ -438,7 +449,7 @@ internal sealed class SparkyQuestionInterpreter
                 return false;
             }
 
-            if (intent is SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc or SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
+            if (intent is SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc or SparkyIntent.StructuredExtension or SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
             {
                 if (string.IsNullOrWhiteSpace(englishSearchQuery) ||
                     englishSearchQuery.Length > MaxSearchQueryCharacters ||
@@ -511,6 +522,14 @@ internal sealed class SparkyQuestionInterpreter
                 itemFocus = parsedItemFocus;
             }
 
+            SparkyExtensionQuestionFocus? extensionFocus = null;
+            if (intent == SparkyIntent.StructuredExtension)
+            {
+                if (!TryReadEnum(root, "extensionFocus", out SparkyExtensionQuestionFocus parsedExtensionFocus))
+                    return false;
+                extensionFocus = parsedExtensionFocus;
+            }
+
             var mentionedEntities = new List<string>();
             if (!root.TryGetProperty("mentionedEntities", out var entitiesElement) ||
                 entitiesElement.ValueKind != JsonValueKind.Array || entitiesElement.GetArrayLength() > 8)
@@ -557,7 +576,8 @@ internal sealed class SparkyQuestionInterpreter
                 contextSummary,
                 comparison,
                 npcFocus,
-                itemFocus);
+                itemFocus,
+                ExtensionFocus: extensionFocus);
             return true;
         }
         catch (JsonException)
@@ -578,7 +598,7 @@ internal sealed class SparkyQuestionInterpreter
         }
 
         if (element.ValueKind != JsonValueKind.Object ||
-            intent is not (SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc) ||
+            intent is not (SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc or SparkyIntent.StructuredExtension) ||
             !element.TryGetProperty("isComparison", out JsonElement comparisonElement) ||
             comparisonElement.ValueKind != JsonValueKind.True ||
             !element.TryGetProperty("isContextual", out JsonElement contextualElement) ||

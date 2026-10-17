@@ -20,7 +20,7 @@ internal static class SparkyAdminGlossary
             typeof(SparkyApiProfile), typeof(SparkyConversationScope), typeof(SparkyIntent),
             typeof(SparkySmallTalkKind), typeof(SparkyFollowUpAction), typeof(SparkyRobotQuestionFocus),
             typeof(SparkyModuleCatalogFocus), typeof(SparkyNpcQuestionFocus), typeof(SparkyItemQuestionFocus),
-            typeof(SparkyComparisonDirection)
+            typeof(SparkyExtensionQuestionFocus), typeof(SparkyComparisonDirection)
         ];
         return types.SelectMany(type => Enum.GetNames(type)
                 .Where(name => !Entries.Any(entry => entry.Category == GlossaryCategory(type) && entry.Term == name))
@@ -48,6 +48,7 @@ internal static class SparkyAdminGlossary
             ["StructuredItem"] = ("A verified item lookup such as stats, ammo, recipe, or acquisition source.", "Use when exact catalog facts should be resolved before composing an answer.", "“What is the recipe for a T4 medium plate?”"),
             ["StructuredRobot"] = ("A robot definition lookup for assembled stats, components, bonuses, or module compatibility.", "Use for named robot models and their chassis data.", "“How many leg slots does Castel have?”"),
             ["StructuredNpc"] = ("An NPC lookup for stats, loot, spawn regions, or NPC comparison.", "Use for a named NPC or a supported NPC comparison.", "“What does a Grand Observer drop?”"),
+            ["StructuredExtension"] = ("A public extension lookup for its description, rank, per-level effect, prerequisites, or comparison.", "Use for named extensions and supported searches by the affected field.", "“What does Improved missile falloff do?”"),
             ["StructuredModuleCatalog"] = ("A bounded catalog listing for a supported module category.", "Use only for an explicit supported category listing.", "“List the known laser modules.”"),
             ["MechanicsLore"] = ("An evidence-grounded explanation from mechanics or lore passages.", "Use for explanatory questions not answered by one exact catalog record.", "“Who was Weasel?”"),
             ["Combined"] = ("A request needing both structured item facts and explanatory evidence.", "Use when an exact entity lookup and a mechanics/lore explanation are both needed.", "“What is this weapon and how does its damage type work?”"),
@@ -88,6 +89,13 @@ internal static class SparkyAdminGlossary
             ["Loot"] = ("Configured loot tables and quantities for one NPC.", "Use for the drop list of a named NPC.", "“What does Nuimqol Grand Observer drop?”"),
             ["SpawnRegions"] = ("Configured regions associated with an NPC spawn profile.", "Use when asking where an NPC spawns.", "“Where do Grand Observers spawn?”"),
             ["CompareStats"] = ("A structured comparison of two named NPC definitions.", "Use when comparing named NPC records.", "“Is Superior Observer stronger than Grand Observer?”")
+        });
+        AddEnum<SparkyExtensionQuestionFocus>(entries, "Extension focus", new Dictionary<string, (string, string, string)>
+        {
+            ["Details"] = ("The extension rank, translated description, and verified aggregate effect when available.", "Use for a broad question about one named extension.", "“What does Improved missile falloff do?”"),
+            ["Effect"] = ("The verified per-level effect or extensions that target a requested field.", "Use for effect values, per-level changes, or a field-based extension search.", "“Which extension improves remote control range?”"),
+            ["Prerequisites"] = ("Direct prerequisites by default, or the chain when explicitly requested.", "Use when asking what must be learned before an extension.", "“Show the full prerequisite chain for Drones mechanics.”"),
+            ["Compare"] = ("A comparison of two named extensions using compatible verified effects.", "Use for named comparisons; ask for a metric when no shared effect supports a ranking.", "“Compare Drones weapons damage and Drones mechanics.”")
         });
         AddEnum<SparkyItemQuestionFocus>(entries, "Item focus", new Dictionary<string, (string, string, string)>
         {
@@ -228,6 +236,7 @@ internal static class SparkyAdminGlossary
         type == typeof(SparkyRobotQuestionFocus) ? "Robot focus" :
         type == typeof(SparkyModuleCatalogFocus) ? "Module catalog focus" :
         type == typeof(SparkyNpcQuestionFocus) ? "NPC focus" :
+        type == typeof(SparkyExtensionQuestionFocus) ? "Extension focus" :
         type == typeof(SparkyItemQuestionFocus) ? "Item focus" :
         type == typeof(SparkyComparisonDirection) ? "Comparison direction" :
         throw new ArgumentOutOfRangeException(nameof(type));

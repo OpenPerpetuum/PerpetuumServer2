@@ -119,6 +119,7 @@ internal sealed class SparkyAnswerRouter
                 "item" => "item",
                 "robot" => "robot",
                 "npc" => "npc",
+                "extension" => "extension",
                 _ => "none"
             };
         }
@@ -152,6 +153,17 @@ internal sealed class SparkyAnswerRouter
                 _ => "npc_stats"
             };
             entityKind = "npc";
+        }
+        else if (intent.Equals(nameof(SparkyIntent.StructuredExtension), StringComparison.Ordinal))
+        {
+            operation = focus switch
+            {
+                nameof(SparkyExtensionQuestionFocus.Effect) => "extension_effect",
+                nameof(SparkyExtensionQuestionFocus.Prerequisites) => "extension_prerequisites",
+                nameof(SparkyExtensionQuestionFocus.Compare) => "extension_comparison",
+                _ => "extension_details"
+            };
+            entityKind = "extension";
         }
         else if (result.SelectedSourceIds?.Contains("live-season-current", StringComparer.Ordinal) == true)
         {
@@ -325,6 +337,19 @@ internal sealed class SparkyAnswerRouter
                     }
                 };
             }
+            else if (requestedType is "ExtensionDetails" or "ExtensionEffect" or "ExtensionPrerequisites")
+            {
+                interpretation = interpretation with
+                {
+                    Intent = SparkyIntent.StructuredExtension,
+                    ExtensionFocus = requestedType switch
+                    {
+                        "ExtensionEffect" => SparkyExtensionQuestionFocus.Effect,
+                        "ExtensionPrerequisites" => SparkyExtensionQuestionFocus.Prerequisites,
+                        _ => SparkyExtensionQuestionFocus.Details
+                    }
+                };
+            }
         }
 
         int languageId = interpretation.LanguageId;
@@ -334,6 +359,7 @@ internal sealed class SparkyAnswerRouter
 
         interpretation = SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, interpretation, bundle, knowledgeOverlays);
         interpretation = SparkyNpcIntentResolver.Correct(question, interpretation, bundle, knowledgeOverlays);
+        interpretation = SparkyExtensionIntentResolver.Correct(question, interpretation, bundle);
 
         Task<SparkyLocalizedAnswer> ComposeAsync(
             object? evidence,
@@ -433,13 +459,46 @@ internal sealed class SparkyAnswerRouter
                 comparisonRequest,
                 bundle,
                 languageId,
-                [new SparkyItemComparisonResolver(), new SparkyRobotComparisonResolver(), new SparkyNpcComparisonResolver()]);
+                [new SparkyItemComparisonResolver(), new SparkyRobotComparisonResolver(), new SparkyNpcComparisonResolver(), new SparkyExtensionComparisonResolver()]);
             SparkyComparisonDiagnostics diagnostics = new(
                 subjectResolution.Domain,
                 comparisonDiagnosticsSubjects,
                 comparisonIntent.MetricPhrase,
                 comparisonResolution.DiagnosticCategory,
                 comparisonResolution.Facts);
+
+            if (comparisonResolution.ExtensionEffects is { Count: > 0 } extensionEffects)
+            {
+                string[] requiredEffectStrings = extensionEffects
+                    .SelectMany(effect => new[] { effect.ExtensionName, effect.FieldLabel, effect.PerLevelChange, effect.Unit })
+                    .Where(value => !string.IsNullOrWhiteSpace(value))
+                    .Cast<string>()
+                    .Distinct(StringComparer.Ordinal)
+                    .ToArray();
+                var extensionComparisonAnswer = await ComposeAsync(
+                    new
+                    {
+                        comparisonType = "extension effects with different or incompatible fields",
+                        subjects = comparisonResolution.LocalizedSubjectNames,
+                        effects = extensionEffects,
+                        instruction = "Report each extension's verified per-level effect separately. Respect each scaling note; inverse effects may not scale linearly across extension levels. Do not say one is better or stronger unless the requested criterion is shared and comparable. Do not expose internal identifiers or formula enum names."
+                    },
+                    requiredExactStrings: requiredEffectStrings,
+                    fallback: FormatExtensionComparisonFallback(extensionEffects)).ConfigureAwait(false);
+                return new SparkyAnswerResult(
+                    "answered",
+                    extensionComparisonAnswer.Answer,
+                    null,
+                    extensionComparisonAnswer.LanguageId,
+                    FinishStatus: extensionComparisonAnswer.FinishStatus,
+                    EffectiveIntent: SparkyIntent.StructuredExtension.ToString(),
+                    EffectiveFocus: SparkyExtensionQuestionFocus.Compare.ToString(),
+                    ResolverCategory: "extension_comparison",
+                    ResolverOutcome: "resolved",
+                    ComparisonSubjectCount: 2,
+                    ComparisonResultCategory: comparisonResolution.DiagnosticCategory,
+                    ComparisonDiagnostics: diagnostics);
+            }
 
             if (comparisonResolution.Status != "resolved")
             {
@@ -527,7 +586,7 @@ internal sealed class SparkyAnswerRouter
                 bundle, languageId, options.MaxAnswerCharacters);
             if (catalogAnswer is null)
             {
-                return await ClarifyAsync(
+                SparkyAnswerResult extensionClarification = await ClarifyAsync(
                     question,
                     languageId,
                     language.DisplayName,
@@ -584,7 +643,7 @@ internal sealed class SparkyAnswerRouter
 
         if (interpretation.Intent == SparkyIntent.StructuredNpc)
         {
-            if (interpretation.NpcFocus is not { } npcFocus)
+            if (interpretation.NpcFocus is null)
             {
                 return await ClarifyAsync(
                     question,
@@ -597,6 +656,7 @@ internal sealed class SparkyAnswerRouter
                     cancellationToken).ConfigureAwait(false);
             }
 
+            SparkyNpcQuestionFocus npcFocus = interpretation.NpcFocus.Value;
             SparkyNpcLookupResult npcLookup = SparkyNpcLookup.Resolve(
                 question,
                 interpretation.EnglishSearchQuery,
@@ -647,6 +707,68 @@ internal sealed class SparkyAnswerRouter
                 EffectiveIntent: SparkyIntent.StructuredNpc.ToString(),
                 EffectiveFocus: npcFacts.Focus.ToString(),
                 ResolverCategory: "npc_catalog",
+                ResolverOutcome: "found");
+        }
+
+        if (interpretation.Intent == SparkyIntent.StructuredExtension)
+        {
+            SparkyExtensionQuestionFocus extensionFocus = interpretation.ExtensionFocus ?? SparkyExtensionQuestionFocus.Details;
+            SparkyExtensionLookupResult extensionLookup = SparkyExtensionLookup.Resolve(
+                question,
+                interpretation.EnglishSearchQuery,
+                bundle,
+                languageId,
+                contextItem,
+                extensionFocus);
+            if (extensionLookup.Status != "found" || extensionLookup.Facts is null)
+            {
+                string reason = extensionLookup.Status switch
+                {
+                    "ambiguous" => "More than one public extension matched the question. Ask the caller to choose one of the translated names.",
+                    "untranslated" => "The extension matched by its English name, but the caller language lacks the translated extension name or effect labels. Ask for the English extension name if the term is still unclear, and do not fabricate a translation.",
+                    "effect_unavailable" => "The local record does not contain a verified effect or translated description for this extension.",
+                    _ => "The requested public extension was not present in the local knowledge bundle."
+                };
+                string failedStatus = extensionLookup.Status is "ambiguous" or "untranslated" ? extensionLookup.Status : "not_found";
+                SparkyAnswerResult extensionClarification = await ClarifyAsync(
+                    question,
+                    languageId,
+                    language.DisplayName,
+                    new SparkyClarificationEvidence(reason, interpretation.EnglishSearchQuery, extensionLookup.Candidates, []),
+                    failedStatus,
+                    extensionLookup.Candidates.Count > 0 ? SparkyResponseTemplateKey.AmbiguousItem : SparkyResponseTemplateKey.MissingTerm,
+                    null,
+                    cancellationToken).ConfigureAwait(false);
+                return extensionClarification with
+                {
+                    EffectiveIntent = SparkyIntent.StructuredExtension.ToString(),
+                    EffectiveFocus = extensionFocus.ToString(),
+                    ResolverCategory = "extension_catalog",
+                    ResolverOutcome = extensionLookup.Status
+                };
+            }
+
+            SparkyExtensionAnswerFacts extensionFacts = extensionLookup.Facts;
+            IReadOnlyList<string> requiredExtensionStrings = GetRequiredExtensionStrings(extensionFacts);
+            var extensionAnswer = await ComposeAsync(
+                new
+                {
+                    verifiedExtensionFacts = extensionFacts,
+                    instruction = "Answer in the caller's language with a concise, natural explanation. Use only the supplied name, rank, description, prerequisites, field label, value, and unit. Never expose extension IDs, definition keys, aggregate IDs, or formula enum names. Do not turn an additive or inverse change into an unsupported percentage; explain only the supplied effect kind and value. Respect any scaling note, especially that inverse effects are normalized from accumulated extension bonuses and may not scale linearly. If a numeric effect is absent, say the translated description is the available evidence. When prerequisiteListIncomplete is true, say the available list may be incomplete; do not claim there are no prerequisites or that the list is complete."
+                },
+                requiredExactStrings: requiredExtensionStrings,
+                fallback: FormatExtensionFallback(extensionFacts)).ConfigureAwait(false);
+            return new SparkyAnswerResult(
+                "answered",
+                extensionAnswer.Answer,
+                extensionFacts.ExtensionName,
+                extensionAnswer.LanguageId,
+                EnglishSearchQuery: interpretation.EnglishSearchQuery,
+                SelectedSourceIds: [],
+                FinishStatus: extensionAnswer.FinishStatus,
+                EffectiveIntent: SparkyIntent.StructuredExtension.ToString(),
+                EffectiveFocus: extensionFacts.Focus.ToString(),
+                ResolverCategory: "extension_catalog",
                 ResolverOutcome: "found");
         }
 
@@ -1226,6 +1348,8 @@ internal sealed class SparkyAnswerRouter
                         ? SparkyIntent.StructuredNpc
                         : requestedType is "ItemOrigins" or "NpcLootSources" or "HighestNpcLoot"
                             ? SparkyIntent.StructuredItem
+                            : requestedType is "ExtensionDetails" or "ExtensionEffect" or "ExtensionPrerequisites"
+                                ? SparkyIntent.StructuredExtension
                             : prepared.Intent,
                 NpcFocus = requestedType switch
                 {
@@ -1240,12 +1364,20 @@ internal sealed class SparkyAnswerRouter
                     "NpcLootSources" => SparkyItemQuestionFocus.NpcLootSources,
                     "HighestNpcLoot" => SparkyItemQuestionFocus.HighestNpcLoot,
                     _ => prepared.ItemFocus
+                },
+                ExtensionFocus = requestedType switch
+                {
+                    "ExtensionEffect" => SparkyExtensionQuestionFocus.Effect,
+                    "ExtensionPrerequisites" => SparkyExtensionQuestionFocus.Prerequisites,
+                    "ExtensionDetails" => SparkyExtensionQuestionFocus.Details,
+                    _ => prepared.ExtensionFocus
                 }
             };
         }
 
         prepared = SparkyRobotIntentResolver.CorrectStructuredItemQuestion(question, prepared, bundle, knowledgeOverlays);
         prepared = SparkyNpcIntentResolver.Correct(question, prepared, bundle, knowledgeOverlays);
+        prepared = SparkyExtensionIntentResolver.Correct(question, prepared, bundle);
 
         if (prepared.Comparison is { IsComparison: true } comparison)
         {
@@ -1259,6 +1391,7 @@ internal sealed class SparkyAnswerRouter
             {
                 "Robot" => prepared with { Intent = SparkyIntent.StructuredRobot, RobotFocus = SparkyRobotQuestionFocus.CompareStats },
                 "Npc" => prepared with { Intent = SparkyIntent.StructuredNpc, NpcFocus = SparkyNpcQuestionFocus.CompareStats },
+                "Extension" => prepared with { Intent = SparkyIntent.StructuredExtension, ExtensionFocus = SparkyExtensionQuestionFocus.Compare },
                 "Item" => prepared with { Intent = SparkyIntent.StructuredItem, RobotFocus = null },
                 _ when prepared.Intent == SparkyIntent.StructuredRobot => prepared with { RobotFocus = SparkyRobotQuestionFocus.CompareStats },
                 _ => prepared
@@ -1273,12 +1406,14 @@ internal sealed class SparkyAnswerRouter
         interpretation.ItemFocus?.ToString() ??
         interpretation.RobotFocus?.ToString() ??
         interpretation.CatalogFocus?.ToString() ??
+        interpretation.ExtensionFocus?.ToString() ??
         interpretation.SmallTalkKind?.ToString();
 
     private static string? GetComparisonIntentName(string? domain) => domain switch
     {
         "Robot" => SparkyIntent.StructuredRobot.ToString(),
         "Npc" => SparkyIntent.StructuredNpc.ToString(),
+        "Extension" => SparkyIntent.StructuredExtension.ToString(),
         "Item" => SparkyIntent.StructuredItem.ToString(),
         _ => null
     };
@@ -1287,6 +1422,7 @@ internal sealed class SparkyAnswerRouter
     {
         "Robot" => SparkyRobotQuestionFocus.CompareStats.ToString(),
         "Npc" => SparkyNpcQuestionFocus.CompareStats.ToString(),
+        "Extension" => SparkyExtensionQuestionFocus.Compare.ToString(),
         _ => null
     };
 
@@ -1354,6 +1490,70 @@ internal sealed class SparkyAnswerRouter
                 required.Add(value);
         }
     }
+
+    private static IReadOnlyList<string> GetRequiredExtensionStrings(SparkyExtensionAnswerFacts facts)
+    {
+        var required = new List<string> { facts.ExtensionName, facts.Rank.ToString(CultureInfo.InvariantCulture) };
+        Add(facts.Description);
+        if (facts.Effect is { } effect)
+        {
+            Add(effect.FieldLabel);
+            Add(effect.PerLevelChange);
+            Add(effect.Unit);
+        }
+        foreach (SparkyExtensionPrerequisiteFact prerequisite in facts.Prerequisites)
+        {
+            Add(prerequisite.ExtensionName);
+            Add(prerequisite.RequiredLevel.ToString(CultureInfo.InvariantCulture));
+        }
+        return required.Take(72).ToArray();
+
+        void Add(string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value) && !required.Contains(value, StringComparer.Ordinal))
+                required.Add(value);
+        }
+    }
+
+    private static string FormatExtensionFallback(SparkyExtensionAnswerFacts facts)
+    {
+        var parts = new List<string> { $"{facts.ExtensionName} is rank {facts.Rank}." };
+        if (!string.IsNullOrWhiteSpace(facts.Description))
+            parts.Add(facts.Description);
+        if (facts.Effect is { } effect)
+        {
+            string value = string.IsNullOrWhiteSpace(effect.Unit)
+                ? effect.PerLevelChange
+                : $"{effect.PerLevelChange} {effect.Unit}";
+            parts.Add($"Each level makes an {effect.EffectKind} change of {value} to {effect.FieldLabel}.");
+        }
+        if (facts.Focus == SparkyExtensionQuestionFocus.Prerequisites)
+        {
+            if (facts.Prerequisites.Count == 0)
+            {
+                parts.Add(facts.PrerequisiteListIncomplete
+                    ? "The local records do not provide a complete translated prerequisite list."
+                    : "No public prerequisites are listed in the local records.");
+            }
+            else
+            {
+                parts.Add("Prerequisites: " + string.Join(", ", facts.Prerequisites.Select(prerequisite =>
+                    $"{prerequisite.ExtensionName} level {prerequisite.RequiredLevel}")) + ".");
+                if (facts.PrerequisiteListIncomplete)
+                    parts.Add("Some prerequisite names or links could not be resolved in this language.");
+            }
+        }
+        return string.Join(" ", parts);
+    }
+
+    private static string FormatExtensionComparisonFallback(IReadOnlyList<SparkyExtensionComparisonEffectFact> effects) =>
+        string.Join("\n", effects.Select(effect =>
+        {
+            string value = string.IsNullOrWhiteSpace(effect.Unit)
+                ? effect.PerLevelChange
+                : $"{effect.PerLevelChange} {effect.Unit}";
+            return $"{effect.ExtensionName}: {effect.FieldLabel} changes by {value} per level ({effect.EffectKind}).";
+        }));
 
     private static string FormatNpcFallback(SparkyNpcAnswerFacts facts)
     {

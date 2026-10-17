@@ -121,6 +121,17 @@ internal static class SparkyComparisonSubjectResolver
             }
         }
 
+        foreach (SparkyExtensionRecord extension in SparkyExtensionLookup.FindMentionedExtensions(
+                     text, englishSearchQuery, bundle, languageId))
+        {
+            if (extension.LocalizedViews.TryGetValue(languageId, out SparkyLocalizedExtensionView? view) &&
+                !string.IsNullOrWhiteSpace(view.DisplayName))
+            {
+                subjects.Add(new SparkyComparisonSubject(
+                    "Extension", extension.DefinitionName, view.DisplayName, referenceSource));
+            }
+        }
+
         ItemStatsLookupResponse itemResponse = ItemStatsLookup.Resolve(
             text,
             bundle,

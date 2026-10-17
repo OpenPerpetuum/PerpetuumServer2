@@ -26,7 +26,8 @@ internal sealed record SparkyComparisonResolution(
     string? Difference,
     string? LeadingSubjectName,
     string DiagnosticCategory,
-    IReadOnlyList<SparkyComparisonFact> Facts);
+    IReadOnlyList<SparkyComparisonFact> Facts,
+    IReadOnlyList<SparkyExtensionComparisonEffectFact>? ExtensionEffects = null);
 
 internal interface ISparkyComparisonDomainResolver
 {

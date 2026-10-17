@@ -50,6 +50,14 @@ internal static class SparkyConversationUpdateFactory
         if (effectiveFocus is not null)
             return effectiveFocus;
 
+        if (answer.EffectiveIntent == nameof(SparkyIntent.StructuredExtension))
+            return answer.EffectiveFocus switch
+            {
+                nameof(SparkyExtensionQuestionFocus.Effect) => "ExtensionEffect",
+                nameof(SparkyExtensionQuestionFocus.Prerequisites) => "ExtensionPrerequisites",
+                _ => "ExtensionDetails"
+            };
+
         if (query.Contains("full", StringComparison.Ordinal) || query.Contains("all materials", StringComparison.Ordinal) ||
             query.Contains("raw materials", StringComparison.Ordinal) || query.Contains("recursive", StringComparison.Ordinal))
         {
@@ -92,6 +100,13 @@ internal static class SparkyConversationUpdateFactory
         if (interpretation.Intent == SparkyIntent.StructuredRobot &&
             interpretation.RobotFocus == SparkyRobotQuestionFocus.Components)
             return "Components";
+        if (interpretation.Intent == SparkyIntent.StructuredExtension)
+            return interpretation.ExtensionFocus switch
+            {
+                SparkyExtensionQuestionFocus.Effect => "ExtensionEffect",
+                SparkyExtensionQuestionFocus.Prerequisites => "ExtensionPrerequisites",
+                _ => "ExtensionDetails"
+            };
         return query.Contains("stat", StringComparison.Ordinal) || query.Contains("damage", StringComparison.Ordinal)
             ? "Stats"
             : "General";

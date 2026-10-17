@@ -17,7 +17,7 @@ internal sealed record SparkyKnowledgeBundle(
     IReadOnlyList<SparkyKnowledgePassage> KnowledgePassages,
     SparkySearchIndex SearchIndex)
 {
-    public const int CurrentSchemaVersion = 6;
+    public const int CurrentSchemaVersion = 7;
 
     public IReadOnlyList<SparkyRobotRecord> Robots { get; init; } = [];
     public IReadOnlyList<SparkyRobotModuleRecord> RobotModules { get; init; } = [];
@@ -25,8 +25,10 @@ internal sealed record SparkyKnowledgeBundle(
     public IReadOnlyList<SparkyNpcLootTable> NpcLootTables { get; init; } = [];
     public IReadOnlyList<SparkyNpcLootProfile> NpcLootProfiles { get; init; } = [];
     public IReadOnlyList<SparkyAcquisitionSource> AcquisitionSources { get; init; } = [];
+    public IReadOnlyList<SparkyExtensionRecord>? Extensions { get; init; }
     public int SkippedRobotCount { get; init; }
     public int SkippedNpcCount { get; init; }
+    public int SkippedExtensionCount { get; init; }
     public SparkyEntityResolutionRules? EntityResolutionRules { get; init; }
 }
 
@@ -145,7 +147,7 @@ internal static class SparkyKnowledgeBundleValidator
 {
     public static void Validate(SparkyKnowledgeBundle bundle)
     {
-        if (bundle.SchemaVersion is not (1 or 2 or 3 or 4 or 5 or SparkyKnowledgeBundle.CurrentSchemaVersion))
+        if (bundle.SchemaVersion is < 1 or > SparkyKnowledgeBundle.CurrentSchemaVersion)
         {
             throw new InvalidDataException($"Unsupported Sparky bundle schema version {bundle.SchemaVersion}.");
         }
@@ -207,6 +209,11 @@ internal static class SparkyKnowledgeBundleValidator
         if (bundle.SkippedNpcCount < 0)
         {
             throw new InvalidDataException("The Sparky bundle contains an invalid skipped-NPC count.");
+        }
+
+        if (bundle.SkippedExtensionCount < 0 || bundle.SchemaVersion < 7 && bundle.SkippedExtensionCount != 0)
+        {
+            throw new InvalidDataException("The Sparky bundle contains an invalid skipped-extension count.");
         }
 
         var languages = new Dictionary<int, SparkySupportedLanguage>();
@@ -272,6 +279,7 @@ internal static class SparkyKnowledgeBundleValidator
         ValidateRobotSections(bundle, languages.Keys);
         ValidateNpcSections(bundle, languages.Keys);
         ValidateAcquisitionSections(bundle, languages.Keys);
+        ValidateExtensionSections(bundle, languages.Keys);
         ValidateKnowledgeAttributions(bundle);
 
         for (var index = 0; index < bundle.KnowledgePassages.Count; index++)
@@ -334,14 +342,95 @@ internal static class SparkyKnowledgeBundleValidator
             bundle.ProductionRecipes,
             bundle.Robots,
             bundle.RobotModules,
-            bundle.Npcs);
+            bundle.Npcs,
+            bundle.Extensions ?? []);
         if (expectedAmbiguities.Count != storedAmbiguities.Count ||
             expectedAmbiguities.Where((expected, index) =>
                 expected.LanguageId != storedAmbiguities[index].LanguageId ||
                 !string.Equals(expected.Alias, storedAmbiguities[index].Alias, StringComparison.Ordinal) ||
                 !expected.Definitions.SequenceEqual(storedAmbiguities[index].Definitions, StringComparer.Ordinal)).Any())
         {
-            throw new InvalidDataException("The Sparky bundle alias ambiguity records do not match its localized item, recipe, robot, module, and NPC names.");
+            throw new InvalidDataException("The Sparky bundle alias ambiguity records do not match its localized entity names.");
+        }
+    }
+
+    private static void ValidateExtensionSections(SparkyKnowledgeBundle bundle, IEnumerable<int> languageIds)
+    {
+        if (bundle.SchemaVersion < 7)
+        {
+            if (bundle.Extensions is { Count: > 0 })
+                throw new InvalidDataException("Schema 1 through 6 Sparky bundles must not contain extension knowledge data.");
+            return;
+        }
+
+        if (bundle.Extensions is null)
+            throw new InvalidDataException("Schema 7 Sparky bundles require an extension section.");
+
+        var languages = languageIds.ToHashSet();
+        var extensionIds = new HashSet<int>();
+        var definitionNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (SparkyExtensionRecord? extension in bundle.Extensions)
+        {
+            if (extension is null || extension.ExtensionId <= 0 || !extensionIds.Add(extension.ExtensionId) ||
+                string.IsNullOrWhiteSpace(extension.DefinitionName) ||
+                !Regex.IsMatch(extension.DefinitionName, @"\Aext_[a-zA-Z0-9_]{1,120}\z") ||
+                !definitionNames.Add(extension.DefinitionName) || extension.Rank <= 0 ||
+                extension.Prerequisites is null || extension.LocalizedViews is null ||
+                languages.Any(languageId => !extension.LocalizedViews.ContainsKey(languageId)) ||
+                extension.LocalizedViews.Keys.Any(languageId => !languages.Contains(languageId)))
+            {
+                throw new InvalidDataException("The Sparky bundle contains an invalid extension record or incomplete localized views.");
+            }
+
+            var prerequisites = new HashSet<int>();
+            foreach (SparkyExtensionPrerequisite? prerequisite in extension.Prerequisites)
+            {
+                if (prerequisite is null || prerequisite.ExtensionId <= 0 || prerequisite.ExtensionId == extension.ExtensionId ||
+                    prerequisite.RequiredLevel <= 0 || !prerequisites.Add(prerequisite.ExtensionId))
+                {
+                    throw new InvalidDataException($"Extension '{extension.DefinitionName}' contains an invalid or duplicate prerequisite.");
+                }
+            }
+
+            foreach (SparkyLocalizedExtensionView? view in extension.LocalizedViews.Values)
+            {
+                if (view is null || !IsSafeOptionalPublicText(view.DisplayName, [extension.DefinitionName]) ||
+                    !IsSafeOptionalPublicText(view.Description, [extension.DefinitionName]) ||
+                    view.Description is { Length: > 2000 })
+                {
+                    throw new InvalidDataException($"Extension '{extension.DefinitionName}' contains unsafe localized public text.");
+                }
+
+                if (view.Effect is not { } effect)
+                    continue;
+
+                bool knownFormula = effect.Formula is "Add" or "Modifier" or "Inverse";
+                bool multiplierRequired = effect.Formula is "Modifier" or "Inverse";
+                if (effect.AggregateFieldId <= 0 || !knownFormula ||
+                    !double.IsFinite(effect.PerLevelContribution) ||
+                    effect.Digits is < 0 or > 15 ||
+                    multiplierRequired != effect.NormalizedMultiplier.HasValue ||
+                    effect.NormalizedMultiplier is double normalizedMultiplier &&
+                        (!double.IsFinite(normalizedMultiplier) || normalizedMultiplier <= 0) ||
+                    !IsSafePublicText(effect.FieldLabel, [extension.DefinitionName]) ||
+                    !IsSafeOptionalPublicText(effect.Unit, [extension.DefinitionName]))
+                {
+                    throw new InvalidDataException($"Extension '{extension.DefinitionName}' contains invalid aggregate effect metadata.");
+                }
+            }
+
+            if (!extension.LocalizedViews.TryGetValue(0, out SparkyLocalizedExtensionView? englishView) || englishView is null ||
+                string.IsNullOrWhiteSpace(englishView.DisplayName))
+            {
+                throw new InvalidDataException($"Extension '{extension.DefinitionName}' is missing its canonical English display name.");
+            }
+        }
+
+        var validExtensionIds = extensionIds;
+        foreach (SparkyExtensionRecord extension in bundle.Extensions)
+        {
+            if (extension.Prerequisites.Any(prerequisite => !validExtensionIds.Contains(prerequisite.ExtensionId)))
+                throw new InvalidDataException($"Extension '{extension.DefinitionName}' references a missing prerequisite.");
         }
     }
 
@@ -684,7 +773,8 @@ internal static class SparkyAliasCatalog
         IReadOnlyList<ProductionRecipe> recipes,
         IReadOnlyList<SparkyRobotRecord>? robots = null,
         IReadOnlyList<SparkyRobotModuleRecord>? robotModules = null,
-        IReadOnlyList<SparkyNpcRecord>? npcs = null)
+        IReadOnlyList<SparkyNpcRecord>? npcs = null,
+        IReadOnlyList<SparkyExtensionRecord>? extensions = null)
     {
         var ambiguities = new List<SparkyAliasAmbiguity>();
         foreach (var language in languages.OrderBy(language => language.LanguageId))
@@ -721,6 +811,12 @@ internal static class SparkyAliasCatalog
             {
                 npc.LocalizedViews.TryGetValue(language.LanguageId, out SparkyLocalizedNpcView? view);
                 Add(view?.DisplayName, npc.DefinitionName);
+            }
+
+            foreach (SparkyExtensionRecord extension in extensions ?? [])
+            {
+                extension.LocalizedViews.TryGetValue(language.LanguageId, out SparkyLocalizedExtensionView? view);
+                Add(view?.DisplayName, extension.DefinitionName);
             }
 
             ambiguities.AddRange(aliases

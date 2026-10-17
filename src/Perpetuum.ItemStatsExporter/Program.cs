@@ -68,7 +68,7 @@ internal static class Program
             if (args[0] == "--validate-bundle")
             {
                 var bundle = ReadKnowledgeBundle(args[1]);
-                Console.WriteLine($"Valid Sparky knowledge bundle {bundle.Manifest.BundleVersion} ({bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.KnowledgePassages.Count} knowledge passages, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, {bundle.SkippedNpcCount} skipped NPCs).");
+                Console.WriteLine($"Valid Sparky knowledge bundle {bundle.Manifest.BundleVersion} ({bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.KnowledgePassages.Count} knowledge passages, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, {bundle.SkippedNpcCount} skipped NPCs, {bundle.Extensions?.Count ?? 0} extensions).");
                 return 0;
             }
 
@@ -76,7 +76,7 @@ internal static class Program
             {
                 var bundle = BuildKnowledgeBundle(args[1], args[2], args[3], args[4], args[5]);
                 WriteJson(bundle, args[6]);
-                Console.WriteLine($"Built Sparky knowledge bundle {bundle.Manifest.BundleVersion} with {bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, and {bundle.SkippedNpcCount} skipped NPCs.");
+                Console.WriteLine($"Built Sparky knowledge bundle {bundle.Manifest.BundleVersion} with {bundle.Languages.Count} languages, {bundle.Items.Count} items, {bundle.ProductionRecipes.Count} recipes, {bundle.Robots.Count} robots, {bundle.RobotModules.Count} robot modules, {bundle.SkippedRobotCount} skipped robots, {bundle.Npcs.Count} NPCs, {bundle.NpcLootTables.Count} NPC loot tables, {bundle.NpcLootProfiles.Count} NPC loot profiles, {bundle.AcquisitionSources.Count} acquisition sources, {bundle.SkippedNpcCount} skipped NPCs, {bundle.Extensions?.Count ?? 0} extensions, and {bundle.SkippedExtensionCount} skipped extensions.");
                 Console.WriteLine($"OPWiki passages: {bundle.KnowledgePassages.Count(passage => passage.Authority == "opwiki")}; languages: {string.Join(", ", bundle.KnowledgePassages.Where(passage => passage.Authority == "opwiki").Select(passage => passage.LanguageId).Distinct().Order())}");
                 Console.WriteLine($"OPWiki articles: {bundle.Manifest.KnowledgeAttributions?.Count ?? 0}; licenses: {string.Join(", ", bundle.Manifest.KnowledgeLicenseNotices?.Select(notice => notice.LicenseId) ?? [])}");
                 Console.WriteLine($"Bundle: {Path.GetFullPath(args[6])}");
@@ -844,6 +844,8 @@ internal static class Program
             metadata,
             tierMetadata);
         var npcExport = new SparkyNpcKnowledgeBuilder().Build(reader, dictionaryCatalog, metadata);
+        var extensionExport = new SparkyExtensionKnowledgeBuilder().Build(
+            runtime.Resolve<IExtensionReader>(), dictionaryCatalog, metadata);
         var spawnRegions = SparkyNpcSpawnMapBuilder.Build(
             runtime.Resolve<IPresenceConfigurationReader>(),
             runtime.Resolve<IInterzonePresenceConfigurationReader>(),
@@ -871,9 +873,13 @@ internal static class Program
         {
             Console.Error.WriteLine($"Sparky NPC loot export: {diagnostic}");
         }
+        foreach (string diagnostic in extensionExport.Diagnostics)
+        {
+            Console.Error.WriteLine($"Sparky extension export: {diagnostic}");
+        }
 
         string gameContentRevision = ComputeGameContentRevision(
-            export, robotExport, npcExport, npcLootExport.Tables, npcLootExport.Profiles, acquisitionSources);
+            export, robotExport, npcExport, npcLootExport.Tables, npcLootExport.Profiles, acquisitionSources, extensionExport.Extensions);
         DateTimeOffset builtAtUtc = DateTimeOffset.UtcNow;
         var dictionaryHashes = dictionaryCatalog.Languages.ToDictionary(language => language.LanguageId, language => language.DictionaryHash);
         var sourceHashes = knowledgeIndex.SourceHashes.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
@@ -911,7 +917,8 @@ internal static class Program
                     export.ProductionRecipes,
                     robotExport.Robots,
                     robotExport.RobotModules,
-                    npcExport.Npcs)
+                    npcExport.Npcs,
+                    extensionExport.Extensions)
             })
         {
             Robots = robotExport.Robots,
@@ -920,8 +927,10 @@ internal static class Program
             NpcLootTables = npcLootExport.Tables,
             NpcLootProfiles = npcLootExport.Profiles,
             AcquisitionSources = acquisitionSources,
+            Extensions = extensionExport.Extensions,
             SkippedRobotCount = robotExport.SkippedRobotCount,
             SkippedNpcCount = npcExport.SkippedNpcCount,
+            SkippedExtensionCount = extensionExport.SkippedExtensionCount,
             EntityResolutionRules = entityResolutionRules
         };
         SparkyKnowledgeBundleValidator.Validate(bundle);
@@ -965,7 +974,8 @@ internal static class Program
         SparkyNpcKnowledgeExport? npcExport = null,
         IReadOnlyList<SparkyNpcLootTable>? npcLootTables = null,
         IReadOnlyList<SparkyNpcLootProfile>? npcLootProfiles = null,
-        IReadOnlyList<SparkyAcquisitionSource>? acquisitionSources = null)
+        IReadOnlyList<SparkyAcquisitionSource>? acquisitionSources = null,
+        IReadOnlyList<SparkyExtensionRecord>? extensions = null)
     {
         return Hash(JsonSerializer.SerializeToUtf8Bytes(new
         {
@@ -978,7 +988,8 @@ internal static class Program
             SkippedNpcCount = npcExport?.SkippedNpcCount ?? 0,
             NpcLootTables = npcLootTables ?? [],
             NpcLootProfiles = npcLootProfiles ?? [],
-            AcquisitionSources = acquisitionSources ?? []
+            AcquisitionSources = acquisitionSources ?? [],
+            Extensions = extensions ?? []
         }));
     }
 
@@ -995,7 +1006,7 @@ internal static class Program
             throw new InvalidDataException("The Sparky knowledge bundle is malformed or missing required tier metadata fields.", exception);
         }
 
-        if (bundle.SchemaVersion < SparkyKnowledgeBundle.CurrentSchemaVersion && bundle.KnowledgePassages is not null)
+        if (bundle.SchemaVersion < 5 && bundle.KnowledgePassages is not null)
         {
             bundle = bundle with
             {

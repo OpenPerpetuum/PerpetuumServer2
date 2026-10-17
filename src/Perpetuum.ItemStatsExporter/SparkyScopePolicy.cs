@@ -54,7 +54,7 @@ internal static class SparkyScopePolicy
         }
 
         if (intent is SparkyIntent.StructuredItem or SparkyIntent.StructuredRobot or SparkyIntent.StructuredNpc or
-            SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
+            SparkyIntent.StructuredExtension or SparkyIntent.StructuredModuleCatalog or SparkyIntent.MechanicsLore or SparkyIntent.Combined)
         {
             return SparkyConversationScope.Game;
         }

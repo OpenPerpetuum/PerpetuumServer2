@@ -21,7 +21,7 @@ internal sealed class SparkyDiscordRankConfiguration
             return roleIds;
         }
 
-        foreach (var value in configuredIds.Split([',', ';', ' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        foreach (var value in configuredIds.Split(new[] { ',', ';', ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
         {
             if (ulong.TryParse(value, out var roleId) && roleId != 0)
             {

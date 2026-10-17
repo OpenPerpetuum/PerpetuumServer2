@@ -1333,7 +1333,7 @@
     }
   }
 
-  const intents = ['', 'StructuredItem', 'StructuredRobot', 'StructuredModuleCatalog', 'MechanicsLore', 'Combined', 'SmallTalk', 'Unsupported'];
+  const intents = ['', 'StructuredItem', 'StructuredRobot', 'StructuredNpc', 'StructuredExtension', 'StructuredModuleCatalog', 'MechanicsLore', 'Combined', 'SmallTalk', 'Unsupported'];
   const scopes = ['', 'Game', 'SmallTalk', 'OutOfScope', 'Ambiguous'];
   function makeField(labelText, field, value = '', multiline = false, placeholder = '') {
     const label = document.createElement('label');

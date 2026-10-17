@@ -8,6 +8,11 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
     public const int CurrentVersion = 2;
     private const int LegacyVersion = 1;
     private const int MaxAttributionCharacters = 500;
+    private static readonly IReadOnlyDictionary<string, string> ApprovedRepositoryLoreSources =
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["lore-community-history"] = "docs/sparky/knowledge/community-history.md"
+        };
     private static readonly IReadOnlyDictionary<string, (string Category, string ContentPath)> ApprovedOpWikiArticles =
         new Dictionary<string, (string Category, string ContentPath)>(StringComparer.Ordinal)
         {
@@ -17,7 +22,46 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
             ["opwiki-movement"] = ("mechanics", "content/features/movement.md"),
             ["opwiki-gathering"] = ("mechanics", "content/features/gathering.md"),
             ["opwiki-missions"] = ("mechanics", "content/features/missions.md"),
-            ["opwiki-market"] = ("mechanics", "content/features/market.md")
+            ["opwiki-market"] = ("mechanics", "content/features/market.md"),
+            ["opwiki-npcs"] = ("mechanics", "content/features/npcs.md"),
+            ["opwiki-research"] = ("mechanics", "content/features/research.md"),
+            ["opwiki-extensions"] = ("mechanics", "content/content/extensions.md"),
+            ["opwiki-sparks"] = ("mechanics", "content/features/sparks.md"),
+            ["opwiki-character"] = ("mechanics", "content/features/character.md"),
+            ["opwiki-outposts"] = ("mechanics", "content/features/outposts.md"),
+            ["opwiki-intrusion"] = ("mechanics", "content/features/intrusion.md"),
+            ["opwiki-groups"] = ("mechanics", "content/features/groups.md"),
+            ["opwiki-social"] = ("mechanics", "content/features/social.md"),
+            ["opwiki-pbs"] = ("mechanics", "content/features/pbs.md"),
+            ["opwiki-production"] = ("mechanics", "content/features/production.md"),
+            ["opwiki-transport"] = ("mechanics", "content/features/transport.md"),
+            ["opwiki-probes"] = ("mechanics", "content/features/probes.md"),
+            ["opwiki-items"] = ("mechanics", "content/features/items.md"),
+            ["opwiki-robots"] = ("mechanics", "content/features/robots.md"),
+            ["opwiki-modules"] = ("mechanics", "content/features/modules.md"),
+            ["opwiki-getting-started"] = ("mechanics", "content/features/getting-started.md"),
+            ["opwiki-protection"] = ("mechanics", "content/zones/protection.md"),
+            ["opwiki-zone-generation"] = ("mechanics", "content/zones/generation.md"),
+            ["opwiki-client-setup"] = ("mechanics", "content/features/client-setup.md"),
+            ["opwiki-ore-crude"] = ("mechanics", "content/content/ores/crude.md"),
+            ["opwiki-ore-deepriton"] = ("mechanics", "content/content/ores/deepriton.md"),
+            ["opwiki-ore-deeptanium"] = ("mechanics", "content/content/ores/deeptanium.md"),
+            ["opwiki-ore-dhdt"] = ("mechanics", "content/content/ores/dhdt.md"),
+            ["opwiki-ore-electrofruit"] = ("mechanics", "content/content/ores/electrofruit.md"),
+            ["opwiki-ore-energymineral"] = ("mechanics", "content/content/ores/energymineral.md"),
+            ["opwiki-ore-epriton"] = ("mechanics", "content/content/ores/epriton.md"),
+            ["opwiki-ore-fluxore"] = ("mechanics", "content/content/ores/fluxore.md"),
+            ["opwiki-ore-gammaterial"] = ("mechanics", "content/content/ores/gammaterial.md"),
+            ["opwiki-ore-gravel"] = ("mechanics", "content/content/ores/gravel.md"),
+            ["opwiki-ore-helioptris"] = ("mechanics", "content/content/ores/helioptris.md"),
+            ["opwiki-ore-imentium"] = ("mechanics", "content/content/ores/imentium.md"),
+            ["opwiki-ore-liquizit"] = ("mechanics", "content/content/ores/liquizit.md"),
+            ["opwiki-ore-plants"] = ("mechanics", "content/content/ores/plants.md"),
+            ["opwiki-ore-prismocitae"] = ("mechanics", "content/content/ores/prismocitae.md"),
+            ["opwiki-ore-silgium"] = ("mechanics", "content/content/ores/silgium.md"),
+            ["opwiki-ore-stermonit"] = ("mechanics", "content/content/ores/stermonit.md"),
+            ["opwiki-ore-titan"] = ("mechanics", "content/content/ores/titan.md"),
+            ["opwiki-ore-triandlus"] = ("mechanics", "content/content/ores/triandlus.md")
         };
     private static readonly IReadOnlyDictionary<int, string> ApprovedOpWikiLocales = new Dictionary<int, string>
     {
@@ -100,6 +144,10 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
             bool repositorySource = category == "mechanics" && contentRoot == "repository" &&
                                     contentPath.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && sourcePaths.Length > 0 &&
                                     sourcePaths.All(path => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase));
+            bool repositoryLoreSource = version == CurrentVersion && category == "lore" && contentRoot == "repository" &&
+                                        sourcePaths.Length == 0 && authority == "curated" && licenseId is null && attributionText is null &&
+                                        ApprovedRepositoryLoreSources.TryGetValue(id, out string? approvedLorePath) &&
+                                        string.Equals(contentPath, approvedLorePath, StringComparison.OrdinalIgnoreCase);
             bool loreSource = category == "lore" && contentRoot == "lore" &&
                               contentPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) &&
                               !contentPath.Contains('/') && sourcePaths.Length == 0;
@@ -119,13 +167,26 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
                     throw new InvalidDataException($"The Sparky OPWiki source '{id}' must declare its localized article paths.");
                 }
 
-                localizedContentPaths = ParseLocalizedContentPaths(localizedElement, id);
+                localizedContentPaths = ParseLocalizedContentPaths(localizedElement, id, opWikiPaths: true);
                 if (!IsApprovedOpWikiArticle(id, category, contentPath, localizedContentPaths))
                 {
-                    throw new InvalidDataException($"The Sparky OPWiki source '{id}' is outside the reviewed FAQ, Lore, Combat, Movement, Gathering, Missions, and Market page/locale allowlist.");
+                    throw new InvalidDataException($"The Sparky OPWiki source '{id}' is outside the reviewed FAQ, Lore, Combat, Movement, Gathering, Missions, Market, NPCs, Research, Extensions, Sparks, Character, Outposts, Intrusion, Groups, Social, PBS, Production, Transport, Probes, Items, Robots, Modules, Getting started, Client & PC setup, Protection, Zone generation, and Ore page/locale allowlist.");
                 }
 
                 opWikiSource = true;
+            }
+            else if (contentRoot == "repository" && element.TryGetProperty("localizedContentPaths", out var localizedElement))
+            {
+                if (version != CurrentVersion || !repositorySource || licenseId is not null || attributionText is not null || authority != "curated")
+                {
+                    throw new InvalidDataException($"The localized curated source '{id}' must be a repository-backed mechanics source with C# references and no OPWiki metadata.");
+                }
+
+                localizedContentPaths = ParseLocalizedContentPaths(localizedElement, id, opWikiPaths: false);
+                if (localizedContentPaths.Count == 0)
+                {
+                    throw new InvalidDataException($"The localized curated source '{id}' must declare at least one translated content path.");
+                }
             }
             else if (version == CurrentVersion &&
                      (element.TryGetProperty("localizedContentPaths", out _) || licenseId is not null || attributionText is not null || authority != "curated"))
@@ -134,14 +195,22 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
             }
 
             if (id.Length is < 1 or > 80 || !id.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_') ||
-                !ids.Add(id) || (!repositorySource && !loreSource && !opWikiSource))
+                !ids.Add(id) || (!repositorySource && !repositoryLoreSource && !loreSource && !opWikiSource))
             {
-                throw new InvalidDataException($"The Sparky knowledge source '{id}' is not an approved curated entry.");
+                string expectedRepositoryLorePath = ApprovedRepositoryLoreSources.GetValueOrDefault(id) ?? "(not allowlisted)";
+                throw new InvalidDataException(
+                    $"The Sparky knowledge source '{id}' is not an approved curated entry " +
+                    $"(category='{category}', root='{contentRoot}', path='{contentPath}', authority='{authority}', " +
+                    $"sourcePaths={sourcePaths.Length}, expectedRepositoryLorePath='{expectedRepositoryLorePath}').");
             }
 
             if (contentRoot == "repository")
             {
                 ResolveRepositoryFile(fullRoot, contentPath);
+                foreach (string localizedPath in localizedContentPaths?.Values ?? [])
+                {
+                    ResolveRepositoryFile(fullRoot, localizedPath);
+                }
             }
 
             foreach (var sourcePath in sourcePaths)
@@ -302,14 +371,14 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
         return true;
     }
 
-    private static IReadOnlyDictionary<int, string> ParseLocalizedContentPaths(JsonElement element, string sourceId)
+    private static IReadOnlyDictionary<int, string> ParseLocalizedContentPaths(JsonElement element, string sourceId, bool opWikiPaths)
     {
         if (element.ValueKind != JsonValueKind.Object)
         {
-            throw new InvalidDataException($"The localized article path map for '{sourceId}' must be an object keyed by game language ID.");
+            throw new InvalidDataException($"The localized content path map for '{sourceId}' must be an object keyed by game language ID.");
         }
 
-        EnsureUniqueProperties(element, $"The localized article path map for '{sourceId}'");
+        EnsureUniqueProperties(element, $"The localized content path map for '{sourceId}'");
 
         var paths = new Dictionary<int, string>();
         foreach (var property in element.EnumerateObject())
@@ -319,13 +388,15 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
                 !CustomDictionary.LanguageNames.ContainsKey(languageId) ||
                 property.Value.ValueKind != JsonValueKind.String)
             {
-                throw new InvalidDataException($"The localized article path map for '{sourceId}' contains an unsupported language or path.");
+                throw new InvalidDataException($"The localized content path map for '{sourceId}' contains an unsupported language or path.");
             }
 
-            string relativePath = NormalizeOpWikiRelativePath(property.Value.GetString()!);
+            string relativePath = opWikiPaths
+                ? NormalizeOpWikiRelativePath(property.Value.GetString()!)
+                : NormalizeRelativePath(property.Value.GetString()!);
             if (!relativePath.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || !paths.TryAdd(languageId, relativePath))
             {
-                throw new InvalidDataException($"The localized article path map for '{sourceId}' contains a duplicate or non-Markdown path.");
+                throw new InvalidDataException($"The localized content path map for '{sourceId}' contains a duplicate or non-Markdown path.");
             }
         }
 
@@ -346,10 +417,15 @@ internal sealed record SparkyKnowledgeSourceCatalog(IReadOnlyList<SparkyKnowledg
             return false;
         }
 
-        string fileName = contentPath[(contentPath.LastIndexOf('/') + 1)..];
+        if (!contentPath.StartsWith("content/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string localizedPathSuffix = contentPath["content/".Length..];
         foreach (var (languageId, locale) in ApprovedOpWikiLocales)
         {
-            string expectedPath = $"content/{locale}/features/{fileName}";
+            string expectedPath = $"content/{locale}/{localizedPathSuffix}";
             if (!localizedContentPaths.TryGetValue(languageId, out string? localizedPath) ||
                 !string.Equals(localizedPath, expectedPath, StringComparison.OrdinalIgnoreCase))
             {
