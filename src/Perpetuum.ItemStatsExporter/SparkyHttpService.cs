@@ -709,6 +709,30 @@ internal static class SparkyHttpService
             jsonOptions.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
         adminBuilder.Logging.ClearProviders();
         adminBuilder.Logging.AddConsole();
+        var replayService = new SparkyReplayService(traceStore, profileManager, concurrencyLimiter, options, liveKnowledgeCatalog: liveKnowledgeCatalog);
+        SparkyTraceReviewService? traceReviewService = traceStore is null
+            ? null
+            : new SparkyTraceReviewService(
+                traceStore,
+                profile => profileManager.TryGetSnapshot(profile, out var snapshot) ? snapshot : null,
+                replayService,
+                () => profileManager.TryGetTargetSnapshot(SparkyApiProfile.Dev, out var target) ? target : null,
+                profileManager);
+        if (traceReviewService is not null)
+        {
+            adminBuilder.Services.AddSingleton(traceReviewService);
+            adminBuilder.Services.AddSingleton(concurrencyLimiter);
+            adminBuilder.Services.AddSingleton<HttpClient>();
+            adminBuilder.Services.AddSingleton<ISparkyTraceReviewAnalyzer>(provider =>
+                new SparkyTraceReviewAnalyzer(provider.GetRequiredService<HttpClient>(), options));
+            adminBuilder.Services.AddSingleton<IHostedService>(provider => new SparkyTraceReviewWorker(
+                traceStore!,
+                provider.GetRequiredService<SparkyTraceReviewService>(),
+                provider.GetRequiredService<ISparkyTraceReviewAnalyzer>(),
+                provider.GetRequiredService<SparkyConcurrencyLimiter>(),
+                options.MaxConcurrentRequests,
+                provider.GetRequiredService<ILogger<SparkyTraceReviewWorker>>()));
+        }
         adminBuilder.WebHost.ConfigureKestrel(serverOptions =>
         {
             serverOptions.Limits.MaxRequestBodySize = SparkyBundleCatalog.DefaultMaximumBytes;
@@ -734,8 +758,9 @@ internal static class SparkyHttpService
             bundle,
             tunnelStatuses,
             profileManager,
-            new SparkyReplayService(traceStore, profileManager, concurrencyLimiter, options, liveKnowledgeCatalog: liveKnowledgeCatalog),
-            liveKnowledgeCatalog);
+            replayService,
+            liveKnowledgeCatalog,
+            traceReviewService);
 
         logger.LogInformation("Sparky local HTTPS service listening on {ServiceUrl}", options.ServiceUri);
         logger.LogInformation("Sparky local HTTPS admin panel listening on {AdminServiceUrl}", options.AdminServiceUri);

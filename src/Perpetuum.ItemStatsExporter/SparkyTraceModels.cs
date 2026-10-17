@@ -119,7 +119,8 @@ internal sealed record SparkyTraceQuery(
     string? Source = null,
     string? Outcome = null,
     int Limit = 50,
-    string? Label = null);
+    string? Label = null,
+    IReadOnlyList<SparkyReviewStatus>? ReviewStatuses = null);
 
 internal sealed record SparkyTraceSummary(
     Guid RequestId,
@@ -130,7 +131,8 @@ internal sealed record SparkyTraceSummary(
     string? Outcome,
     string? Question,
     string? Answer,
-    IReadOnlyList<string>? Labels = null);
+    IReadOnlyList<string>? Labels = null,
+    SparkyReviewStatus ReviewStatus = SparkyReviewStatus.New);
 
 internal sealed record SparkyTraceFeedback(
     Guid FeedbackId,
@@ -150,7 +152,8 @@ internal sealed record SparkyEvaluationExample(
     IReadOnlyList<string> ExpectedProperties,
     DateTimeOffset CreatedAtUtc,
     IReadOnlyList<SparkyEvaluationTurn>? Turns = null,
-    string? Note = null);
+    string? Note = null,
+    bool IsGolden = false);
 
 internal sealed record SparkyEvaluationTurn(
     string Question,
@@ -207,7 +210,9 @@ internal sealed record SparkyReplayTurnResult(
     string Question,
     SparkyEvaluationTurn Expected,
     SparkyReplayOutput Active,
-    SparkyReplayOutput Candidate);
+    SparkyReplayOutput Candidate,
+    SparkyReplayOutput? Baseline = null,
+    IReadOnlyList<SparkyReplayAssertion>? Assertions = null);
 
 internal sealed record SparkyReplayComparison(
     Guid ExampleId,
@@ -216,7 +221,10 @@ internal sealed record SparkyReplayComparison(
     IReadOnlyList<string> ExpectedProperties,
     SparkyReplayOutput Active,
     SparkyReplayOutput Candidate,
-    IReadOnlyList<SparkyReplayTurnResult>? Turns = null);
+    IReadOnlyList<SparkyReplayTurnResult>? Turns = null,
+    SparkyReplayOutput? Baseline = null,
+    IReadOnlyList<SparkyReplayAssertion>? Assertions = null,
+    bool IsGolden = false);
 
 internal sealed record SparkyReplayRun(
     Guid ReplayId,

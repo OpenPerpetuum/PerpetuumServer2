@@ -8,6 +8,85 @@ namespace Perpetuum.Tests.Unit;
 public sealed class SparkyProfileManagerTests
 {
     [Fact]
+    public async Task Reviewed_candidate_targets_current_draft_and_saves_new_Dev_draft_without_activation()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var temp = new TemporaryDirectory();
+        using var certificate = CreateCertificate();
+        var bundle = Bundle("bundle-1234567890abcdef");
+        var manager = new SparkyProfileManager(
+            new SparkyTraceStore(Path.Combine(temp.Path, "traces.db")),
+            new FakeCatalog(bundle),
+            Options(temp.Path, certificate, liveToken: null),
+            bundle);
+        await manager.InitializeAsync(cancellationToken);
+        var active = Assert.IsType<SparkyProfileSnapshot>(GetSnapshot(manager, SparkyApiProfile.Dev));
+
+        var operatorDraft = await manager.SaveDraftAsync(
+            SparkyApiProfile.Dev,
+            active.Configuration with { PersonaStyle = "Reviewed Dev baseline." },
+            "operator baseline",
+            cancellationToken);
+        Assert.True(operatorDraft.Success);
+        Assert.True(manager.TryGetTargetSnapshot(SparkyApiProfile.Dev, out var target));
+        Assert.Equal(operatorDraft.RevisionId, target.RevisionId);
+
+        var proposed = await manager.SaveReviewedDevCandidateAsync(
+            SparkyApiProfile.Dev,
+            target.RevisionId,
+            target.Configuration with { AnswerTemperature = 0.4 },
+            "reviewed trace candidate",
+            cancellationToken);
+
+        Assert.True(proposed.Success);
+        Assert.NotEqual(target.RevisionId, proposed.RevisionId);
+        Assert.Equal(active.RevisionId, GetSnapshot(manager, SparkyApiProfile.Dev)!.RevisionId);
+        Assert.True(manager.TryGetTargetSnapshot(SparkyApiProfile.Dev, out var newTarget));
+        Assert.Equal(proposed.RevisionId, newTarget.RevisionId);
+        Assert.Equal("Reviewed Dev baseline.", newTarget.Configuration.PersonaStyle);
+        Assert.Equal(0.4, newTarget.Configuration.AnswerTemperature);
+    }
+
+    [Fact]
+    public async Task Reviewed_candidate_save_rejects_stale_base_and_Live_profile()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var temp = new TemporaryDirectory();
+        using var certificate = CreateCertificate();
+        var bundle = Bundle("bundle-1234567890abcdef");
+        var manager = new SparkyProfileManager(
+            new SparkyTraceStore(Path.Combine(temp.Path, "traces.db")),
+            new FakeCatalog(bundle),
+            Options(temp.Path, certificate, liveToken: "sparky-live-token-that-is-distinct-and-long-enough"),
+            bundle);
+        await manager.InitializeAsync(cancellationToken);
+        var active = Assert.IsType<SparkyProfileSnapshot>(GetSnapshot(manager, SparkyApiProfile.Dev));
+
+        var newerDraft = await manager.SaveDraftAsync(SparkyApiProfile.Dev,
+            active.Configuration with { AnswerTopP = 0.8 }, "newer operator edit", cancellationToken);
+        Assert.True(newerDraft.Success);
+        var stale = await manager.SaveReviewedDevCandidateAsync(
+            SparkyApiProfile.Dev,
+            active.RevisionId,
+            active.Configuration with { AnswerTemperature = 0.4 },
+            "stale candidate",
+            cancellationToken);
+        var live = await manager.SaveReviewedDevCandidateAsync(
+            SparkyApiProfile.Live,
+            active.RevisionId,
+            active.Configuration,
+            "attempt live candidate",
+            cancellationToken);
+
+        Assert.False(stale.Success);
+        Assert.Equal("dev_target_changed", stale.ErrorCode);
+        Assert.False(live.Success);
+        Assert.Equal("live_requires_promotion", live.ErrorCode);
+        Assert.Equal(newerDraft.RevisionId, manager.GetSummaries().Single(summary => summary.Profile == "Dev").DraftRevisionId);
+        Assert.False(manager.TryGetSnapshot(SparkyApiProfile.Live, out _));
+    }
+
+    [Fact]
     public async Task Activating_Dev_keeps_Live_snapshot_unchanged_and_existing_requests_hold_their_revision()
     {
         var cancellationToken = TestContext.Current.CancellationToken;

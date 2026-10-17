@@ -19,7 +19,8 @@ internal static class SparkyAdminEndpoints
         SparkyTunnelStatusRegistry tunnelStatuses,
         SparkyProfileManager profileManager,
         SparkyReplayService replayService,
-        SparkyLiveKnowledgeCatalog? liveKnowledgeCatalog = null)
+        SparkyLiveKnowledgeCatalog? liveKnowledgeCatalog = null,
+        SparkyTraceReviewService? traceReviewService = null)
     {
         app.Use(async (context, next) =>
         {
@@ -330,6 +331,494 @@ internal static class SparkyAdminEndpoints
             }
         });
 
+        app.MapPost("/admin/api/reviews/preview", async (SparkyTraceReviewFilter filter, HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (filter is null)
+                return Results.Json(new SparkyApiError("invalid_review_filter"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                var preview = traceReviewService is null
+                    ? await traceStore.PreviewTraceReviewAsync(filter, context.RequestAborted).ConfigureAwait(false)
+                    : await traceReviewService.PreviewAsync(filter, context.RequestAborted).ConfigureAwait(false);
+                return Results.Json(preview);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (ArgumentException)
+            {
+                return Results.Json(new SparkyApiError("invalid_review_filter"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
+        if (traceReviewService is not null)
+        {
+            app.MapGet("/admin/api/reviews", async (HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.GetRunsAsync(environment, cancellationToken: context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews", async (SparkyTraceReviewStartRequest request, HttpContext context) =>
+            {
+                if (request is null)
+                    return Results.Json(new SparkyApiError("invalid_review_request"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.StartAsync(request, context.RequestAborted).ConfigureAwait(false), statusCode: StatusCodes.Status202Accepted);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (InvalidOperationException exception)
+                {
+                    string error = exception.Message.Contains("Dev profile", StringComparison.OrdinalIgnoreCase)
+                        ? "dev_profile_unavailable"
+                        : "review_conflict";
+                    return Results.Json(new SparkyApiError(error), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("trace_not_found"));
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_request"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapGet("/admin/api/reviews/{runId:guid}", async (Guid runId, HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    var details = await traceReviewService.GetRunAsync(runId, environment, context.RequestAborted).ConfigureAwait(false);
+                    return details is null ? Results.NotFound(new SparkyApiError("review_run_not_found")) : Results.Json(details);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapGet("/admin/api/reviews/{runId:guid}/candidates", async (Guid runId, HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.GetRunCandidatesAsync(runId, environment, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_run_not_found"));
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews/{runId:guid}/cancel", async (Guid runId, HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    await traceReviewService.CancelAsync(runId, environment, context.RequestAborted).ConfigureAwait(false);
+                    return Results.Json(new { cancelled = true });
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_run_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_run_not_cancellable"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews/{runId:guid}/resume", async (Guid runId, HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.ResumeAsync(runId, environment, context.RequestAborted).ConfigureAwait(false), statusCode: StatusCodes.Status202Accepted);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_run_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_run_not_resumable"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPut("/admin/api/reviews/{runId:guid}/groups/membership", async (
+                Guid runId,
+                SparkyTraceReviewMembershipRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_membership"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.UpdateGroupMembershipAsync(runId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_run_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_membership_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_membership"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapGet("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates", async (
+                Guid runId,
+                Guid groupId,
+                HttpContext context) =>
+            {
+                if (!TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_query"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.GetCandidatesAsync(runId, groupId, environment, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_scope_not_found"));
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPut("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates/{candidateId:guid}/patch", async (
+                Guid runId,
+                Guid groupId,
+                Guid candidateId,
+                SparkyReviewCandidateEditRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_candidate"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.EditCandidateAsync(runId, groupId, candidateId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_patch"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPut("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates/{candidateId:guid}/expectations", async (
+                Guid runId,
+                Guid groupId,
+                Guid candidateId,
+                SparkyReviewCandidateExpectationRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_expectations"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.SetCandidateExpectationsAsync(runId, groupId, candidateId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_expectations"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates/{candidateId:guid}/replay", async (
+                Guid runId,
+                Guid groupId,
+                Guid candidateId,
+                SparkyReviewCandidateReplayRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_replay"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.RunCandidateReplayAsync(
+                        runId, groupId, candidateId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_not_found"));
+                }
+                catch (InvalidOperationException exception) when (exception.Message == "review_replay_unavailable")
+                {
+                    return Results.Json(new SparkyApiError("review_replay_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_replay"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch (InvalidDataException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_replay"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPut("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates/{candidateId:guid}/checklist", async (
+                Guid runId,
+                Guid groupId,
+                Guid candidateId,
+                SparkyReviewChecklistVerdictRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_checklist_verdict"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.SetChecklistVerdictAsync(
+                        runId, groupId, candidateId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_checklist_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_checklist_verdict"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews/{runId:guid}/apply", async (
+                Guid runId,
+                SparkyReviewCandidateApplyRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_apply"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    SparkyReviewCandidateApplyResult result = await traceReviewService.ApplyCandidatesAsync(
+                        runId, environment, request, context.RequestAborted).ConfigureAwait(false);
+                    return Results.Json(result, statusCode: result.Applied ? StatusCodes.Status200OK : StatusCodes.Status409Conflict);
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_apply"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+
+            app.MapPost("/admin/api/reviews/{runId:guid}/groups/{groupId:guid}/candidates/{candidateId:guid}/decision", async (
+                Guid runId,
+                Guid groupId,
+                Guid candidateId,
+                SparkyReviewCandidateDecisionRequest request,
+                HttpContext context) =>
+            {
+                if (request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_decision"), statusCode: StatusCodes.Status400BadRequest);
+                try
+                {
+                    return Results.Json(await traceReviewService.DecideCandidateAsync(runId, groupId, candidateId, environment, request, context.RequestAborted).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
+                }
+                catch (KeyNotFoundException)
+                {
+                    return Results.NotFound(new SparkyApiError("review_candidate_not_found"));
+                }
+                catch (InvalidOperationException)
+                {
+                    return Results.Json(new SparkyApiError("review_candidate_conflict"), statusCode: StatusCodes.Status409Conflict);
+                }
+                catch (ArgumentException)
+                {
+                    return Results.Json(new SparkyApiError("invalid_review_candidate_decision"), statusCode: StatusCodes.Status400BadRequest);
+                }
+                catch
+                {
+                    return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            });
+        }
+
+        app.MapPost("/admin/api/traces/{requestId:guid}/review-status", async (
+            Guid requestId,
+            SparkyTraceReviewStatusRequest request,
+            HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (requestId == Guid.Empty || request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                return Results.Json(new SparkyApiError("invalid_review_status"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                var change = new SparkyTraceReviewStatusChange(environment, requestId, request.Status, Note: request.Note);
+                var audit = traceReviewService is null
+                    ? await traceStore.SetTraceReviewStatusAsync(change, context.RequestAborted).ConfigureAwait(false)
+                    : await traceReviewService.SetTraceStatusAsync(change, context.RequestAborted).ConfigureAwait(false);
+                return Results.Json(audit);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound(new SparkyApiError("trace_not_found"));
+            }
+            catch (ArgumentException)
+            {
+                return Results.Json(new SparkyApiError("invalid_review_status"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         app.MapGet("/admin/api/traces/{requestId:guid}", async (Guid requestId, HttpContext context) =>
         {
             if (traceStore is null)
@@ -455,6 +944,127 @@ internal static class SparkyAdminEndpoints
             }
         });
 
+        app.MapPost("/admin/api/evaluations/{exampleId:guid}/golden", async (
+            Guid exampleId,
+            SparkyGoldenActionRequest request,
+            HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (exampleId == Guid.Empty || request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                var revision = await traceStore.MarkEvaluationGoldenAsync(
+                    exampleId, environment, request.Reason, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                return Results.Json(revision);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound(new SparkyApiError("evaluation_not_found"));
+            }
+            catch (ArgumentException)
+            {
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
+        app.MapPost("/admin/api/evaluations/{exampleId:guid}/golden/unmark", async (
+            Guid exampleId,
+            SparkyGoldenActionRequest request,
+            HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (exampleId == Guid.Empty || request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                bool removed = await traceStore.UnmarkEvaluationGoldenAsync(
+                    exampleId, environment, request.Reason, cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                return removed ? Results.Json(new { removed = true }) : Results.NotFound(new SparkyApiError("golden_case_not_found"));
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (ArgumentException)
+            {
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
+        app.MapPost("/admin/api/evaluations/{exampleId:guid}/golden-revisions", async (
+            Guid exampleId,
+            SparkyGoldenRevisionRequest request,
+            HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (exampleId == Guid.Empty || request is null || !TryReadEnvironment(context.Request.Query, out var environment))
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                var revision = await traceStore.CreateGoldenSuccessorAsync(
+                    exampleId, environment, request.Expectation, request.Reason,
+                    cancellationToken: context.RequestAborted).ConfigureAwait(false);
+                return Results.Json(revision, statusCode: StatusCodes.Status201Created);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch (KeyNotFoundException)
+            {
+                return Results.NotFound(new SparkyApiError("evaluation_not_found"));
+            }
+            catch (InvalidOperationException)
+            {
+                return Results.Conflict(new SparkyApiError("golden_revision_conflict"));
+            }
+            catch (ArgumentException)
+            {
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
+        app.MapGet("/admin/api/evaluations/{exampleId:guid}/golden-history", async (Guid exampleId, HttpContext context) =>
+        {
+            if (traceStore is null)
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            if (exampleId == Guid.Empty || !TryReadEnvironment(context.Request.Query, out var environment))
+                return Results.Json(new SparkyApiError("invalid_golden_case"), statusCode: StatusCodes.Status400BadRequest);
+            try
+            {
+                var history = await traceStore.GetGoldenRevisionHistoryForExampleAsync(exampleId, environment, context.RequestAborted).ConfigureAwait(false);
+                return history.Count == 0 ? Results.NotFound(new SparkyApiError("golden_case_not_found")) : Results.Json(history);
+            }
+            catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+            {
+                return Results.Empty;
+            }
+            catch
+            {
+                return Results.Json(new SparkyApiError("trace_storage_unavailable"), statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
+
         app.MapPost("/admin/api/replays", async (SparkyReplayRequest request, HttpContext context) =>
         {
             try
@@ -555,7 +1165,8 @@ internal static class SparkyAdminEndpoints
             !TryReadUtc(values, "toUtc", out var toUtc) ||
             !TryReadOptional(values, "source", source => SparkyTraceEventValidator.IsAllowedSource(source, allowAiSource: true), out var source) ||
             !TryReadOptional(values, "status", SparkyTraceEventValidator.IsAllowedOutcome, out var outcome) ||
-            !TryReadOptional(values, "label", SparkyTraceEventValidator.IsAllowedFeedbackLabel, out var label))
+            !TryReadOptional(values, "label", SparkyTraceEventValidator.IsAllowedFeedbackLabel, out var label) ||
+            !TryReadReviewStatuses(values, out var reviewStatuses))
         {
             return false;
         }
@@ -572,7 +1183,27 @@ internal static class SparkyAdminEndpoints
             return false;
         }
 
-        query = new SparkyTraceQuery(environment, fromUtc, toUtc, source, outcome, limit, label);
+        query = new SparkyTraceQuery(environment, fromUtc, toUtc, source, outcome, limit, label, reviewStatuses);
+        return true;
+    }
+
+    private static bool TryReadReviewStatuses(IQueryCollection values, out IReadOnlyList<SparkyReviewStatus>? statuses)
+    {
+        statuses = null;
+        if (!values.TryGetValue("reviewStatus", out var rawValues))
+            return true;
+        if (rawValues.Count is < 1 or > 4)
+            return false;
+
+        var parsed = new List<SparkyReviewStatus>(rawValues.Count);
+        foreach (string? value in rawValues)
+        {
+            if (string.IsNullOrWhiteSpace(value) || !Enum.TryParse(value, ignoreCase: true, out SparkyReviewStatus status) ||
+                !Enum.IsDefined(status) || parsed.Contains(status))
+                return false;
+            parsed.Add(status);
+        }
+        statuses = parsed;
         return true;
     }
 

@@ -105,6 +105,7 @@ internal sealed class SparkyReplayAnswerer(SparkyServiceOptions defaults) : ISpa
 internal sealed class SparkyReplayService
 {
     public const int MaximumExamples = 100;
+    public const int MaximumReviewCases = 100;
     public const int MaximumStoredResultBytes = 1024 * 1024;
 
     private readonly SparkyTraceStore? _store;
@@ -210,6 +211,103 @@ internal sealed class SparkyReplayService
         }
     }
 
+    public async Task<SparkyReplayRun> RunCandidateAsync(
+        string targetBaseRevisionId,
+        string candidateRevisionId,
+        SparkyProfileDraft candidateConfiguration,
+        IReadOnlyList<SparkyReviewReplayCase> cases,
+        string? liveKnowledgeFixtureId,
+        CancellationToken cancellationToken)
+    {
+        if (_store is null)
+            throw new InvalidOperationException("trace_storage_unavailable");
+        if (liveKnowledgeFixtureId is not (null or SparkyLiveKnowledgeFixtures.SeasonSampleV1) ||
+            string.IsNullOrWhiteSpace(targetBaseRevisionId) || targetBaseRevisionId.Length > 80 ||
+            string.IsNullOrWhiteSpace(candidateRevisionId) || candidateRevisionId.Length > 80 ||
+            cases is not { Count: > 0 and <= MaximumReviewCases } ||
+            cases.Any(value => value is null || value.ExampleId == Guid.Empty || value.Turns is null) ||
+            cases.Select(value => value.ExampleId).Distinct().Count() != cases.Count ||
+            cases.Any(value => !SparkyEvaluationValidator.TryValidate(
+                new SparkyEvaluationExampleRequest(value.ExampleId, null, [], value.Turns), out _)))
+            throw new InvalidDataException("The candidate replay request is invalid or exceeds its limits.");
+
+        if (!_profiles.TryGetSnapshot(SparkyApiProfile.Dev, out SparkyProfileSnapshot activeSnapshot) ||
+            !_profiles.TryGetTargetSnapshot(SparkyApiProfile.Dev, out SparkyProfileSnapshot targetSnapshot) ||
+            !string.Equals(targetSnapshot.RevisionId, targetBaseRevisionId, StringComparison.Ordinal))
+            throw new InvalidOperationException("dev_target_changed");
+
+        if (!_profiles.TryCreateReviewedCandidateSnapshot(
+                targetBaseRevisionId, candidateConfiguration, candidateRevisionId,
+                out SparkyProfileSnapshot candidateSnapshot, out IReadOnlyList<string> candidateErrors))
+            throw new InvalidDataException(candidateErrors.Count == 0
+                ? "The candidate profile is invalid."
+                : string.Join(" ", candidateErrors));
+
+        SparkyLiveKnowledgeReadView? liveKnowledge = liveKnowledgeFixtureId is { } fixtureId
+            ? SparkyLiveKnowledgeFixtures.CreateReadView(fixtureId, DateTimeOffset.UtcNow)
+            : _liveKnowledgeCatalog?.GetReadView(
+                SparkyApiProfile.Dev,
+                DateTimeOffset.UtcNow,
+                TimeSpan.FromMinutes(activeSnapshot.Configuration.LiveKnowledge?.CurrentSnapshotMaxAgeMinutes ?? 15));
+
+        await _runGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            // Re-check the base after waiting: a long queued replay must not run against a superseded Dev draft.
+            if (!_profiles.TryGetTargetSnapshot(SparkyApiProfile.Dev, out SparkyProfileSnapshot currentTarget) ||
+                !string.Equals(currentTarget.RevisionId, targetBaseRevisionId, StringComparison.Ordinal))
+                throw new InvalidOperationException("dev_target_changed");
+
+            var results = new List<SparkyReplayComparison>(cases.Count);
+            foreach (SparkyReviewReplayCase reviewCase in cases)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                IReadOnlyList<SparkyReplayOutput> activeTurns = await RunSequenceBoundedAsync(
+                    reviewCase.Turns, activeSnapshot, liveKnowledge, cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<SparkyReplayOutput> baselineTurns = await RunSequenceBoundedAsync(
+                    reviewCase.Turns, targetSnapshot, liveKnowledge, cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<SparkyReplayOutput> candidateTurns = await RunSequenceBoundedAsync(
+                    reviewCase.Turns, candidateSnapshot, liveKnowledge, cancellationToken).ConfigureAwait(false);
+
+                var perTurn = reviewCase.Turns.Select((turn, index) => new SparkyReplayTurnResult(
+                    turn.Question,
+                    turn,
+                    activeTurns[index],
+                    candidateTurns[index],
+                    baselineTurns[index],
+                    SparkyReviewReplayEvaluator.EvaluateTurn(turn, candidateTurns[index], reviewCase.ChecklistPassed))).ToArray();
+                IReadOnlyList<SparkyReplayAssertion> assertions = BuildCaseAssertions(
+                    reviewCase.Turns, perTurn, reviewCase.ChecklistPassed);
+                SparkyEvaluationTurn firstTurn = reviewCase.Turns[0];
+                results.Add(new SparkyReplayComparison(
+                    reviewCase.ExampleId,
+                    firstTurn.Question,
+                    firstTurn.ExpectedIntent,
+                    firstTurn.ExpectedProperties ?? [],
+                    activeTurns[^1],
+                    candidateTurns[^1],
+                    perTurn,
+                    baselineTurns[^1],
+                    assertions,
+                    reviewCase.IsGolden));
+            }
+
+            var replay = new SparkyReplayRun(
+                Guid.NewGuid(),
+                SparkyApiProfile.Dev,
+                activeSnapshot.RevisionId,
+                candidateSnapshot.RevisionId,
+                DateTimeOffset.UtcNow,
+                results);
+            await _store.SaveReplayAsync(replay, cancellationToken).ConfigureAwait(false);
+            return replay;
+        }
+        finally
+        {
+            _runGate.Release();
+        }
+    }
+
     public Task<SparkyReplayRun?> GetAsync(
         Guid replayId,
         SparkyApiProfile environment,
@@ -263,5 +361,21 @@ internal sealed class SparkyReplayService
             }
         }
         return outputs;
+    }
+
+    private static IReadOnlyList<SparkyReplayAssertion> BuildCaseAssertions(
+        IReadOnlyList<SparkyEvaluationTurn> expectedTurns,
+        IReadOnlyList<SparkyReplayTurnResult> actualTurns,
+        bool? checklistPassed)
+    {
+        var assertions = actualTurns.SelectMany(turn => turn.Assertions ?? []).ToList();
+        bool sequenceMatches = expectedTurns.Count == actualTurns.Count &&
+            expectedTurns.Select((turn, index) => string.Equals(turn.Question, actualTurns[index].Question, StringComparison.Ordinal)).All(value => value);
+        assertions.Add(new SparkyReplayAssertion(
+            "turn_sequence",
+            $"{expectedTurns.Count} ordered turn(s)",
+            $"{actualTurns.Count} ordered turn(s)",
+            sequenceMatches));
+        return assertions;
     }
 }

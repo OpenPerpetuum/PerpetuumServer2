@@ -1,6 +1,6 @@
 # Sparky Tuning Workbench Operations
 
-This guide describes the trace diagnosis, knowledge inspection, and safe Dev overlay workflow in the Sparky Admin Panel.
+This guide describes trace diagnosis and review, knowledge inspection, and safe Dev overlay workflows in the Sparky Admin Panel.
 
 ## Where the panel runs
 
@@ -57,10 +57,48 @@ Overlays are for small, reviewed corrections that can be expressed as a phrase-t
 
 Overlay validation checks that aliases target an existing canonical record of the matching kind, language is supported, phrases are valid and unique, passage category is allowed, provenance is present, and size/count bounds are met. Bundle refresh does not silently rewrite overlays. If a refreshed bundle no longer contains an alias target, validation reports a stale reference; remove or rebind the alias to a current canonical record before activation.
 
-## Feedback and future correction suggestions
+## Review traces and test bounded corrections
 
-Feedback and evaluation cases are reviewed data, not automatic model training. The current panel does not fine-tune the local model or apply changes from a trace. A future suggestion workflow may group repeated failures and propose an allowlisted route alias, entity alias, retrieval setting, or style example with its supporting traces and a reviewable diff. Such suggestions must remain inactive until an operator validates, replays, and explicitly activates/promotes them.
+The Trace Review Workbench diagnoses selected traces and may suggest up to three bounded profile edits per group. It is an operator-assisted configuration workflow, not model training: trace text is sent only to the configured local LM Studio endpoint for analysis, hidden reasoning is not stored, and no candidate changes a profile until you inspect it and pass the replay gates.
+
+### Select traces and start a run
+
+1. Open **Trace Review Workbench**. Choose the trace source profile (`Dev` or `Live`), UTC time range, source, outcome, feedback label, and review statuses. Start with a focused date range or a single feedback label; a run is limited to 200 traces.
+2. Select **Preview matching traces**. The preview shows captured-content availability. A trace marked **metadata only** has no captured question text (capture may have been disabled or the content expired); it can support only limited diagnostics and cannot be reconstructed.
+3. Select the traces to review, then select **Start review for selected**. A new run can claim only traces whose review status is still `New`. Claiming changes status to `In review`; it does not change feedback labels or evaluation cases.
+4. Leave **Initial grouping** empty for deterministic grouping by recorded route/resolver/evidence signatures, or select traces and use **Put selected traces in one group** to provide an initial group. A saved run can be split or merged while queued/interrupted; **Save grouping and re-run diagnosis** creates replacement groups and supersedes the previous groups.
+5. Use **Refresh runs** / **Load runs** if the browser reconnects. Runs and group results are persisted. A service restart marks an active run interrupted; **Resume interrupted run** continues unfinished groups after version checks. Cancel stops future work but keeps completed diagnoses. The worker processes one run at a time and reserves the final inference slot for player-facing requests.
+
+The source profile tells Sparky which traces and captured questions to inspect. Every suggestion targets the current Dev draft, or the active Dev revision if no draft exists. This allows you to review Live failures without editing Live. Source and target revision/bundle versions appear in the run summary. If the Dev target changes during a run, candidate replay or apply is blocked as stale.
+
+### Read diagnoses and candidates
+
+Open a diagnosis group and inspect its trace IDs, decision-path details, selected source IDs, and cited evidence. Diagnosis categories distinguish a supported profile correction, missing operator expectations, a code capability gap, source/knowledge gap, insufficient evidence, or infrastructure/delivery issue. A metadata-only group should not be treated as an answer diagnosis.
+
+The local model can suggest only these typed changes: a literal route alias, a canonical entity alias, bounded retrieval settings, or answer temperature/top-p. The panel labels each suggestion and shows its rationale and provenance. Suggestions never contain executable code, SQL, arbitrary prompts, or general rules. A diagnosis with no safe profile-only change may have no candidates; resolve code, data, or knowledge gaps through their normal workflows.
+
+Candidate states have separate meanings: **Needs expectations** means the candidate is not ready to replay; **Validated** means its checked assertions pass; **Regression** means at least one failed; **Blocked** means validation or version conflicts prevent progress; **Stale** means its captured Dev target changed. `Accepted`, `Rejected`, and `Deferred` are operator decisions, not replay results. Feedback labels still only classify traces; review status (`New`, `In review`, `Resolved`, `Deferred`) is a separate operator lifecycle; evaluation cases and golden status define replay expectations.
+
+### Review expectations and run candidate replay
+
+1. Select a candidate and edit its typed patch only if needed. Any patch edit resets its prior expectations and replay result.
+2. Review the **Affected cases** JSON. It must cover every trace in the group exactly once, use the exact captured latest question as the last turn, and include the conversation turns needed to reproduce the failure. The panel can seed a simple default from captured questions; it cannot infer expected behavior safely for you. Specify only known expectations such as scope, intent, entity, resolver result, and source IDs. Leave unknown values unset instead of guessing.
+3. Select **Load Dev golden cases** to choose additional regression examples. Golden cases are reviewed Dev evaluation examples that an operator explicitly marked as golden with a reason. They are protected from automatic edits. Selected cases run under the current Dev target even when the reviewed source traces are Live.
+4. Save expectations as operator-reviewed, then run the candidate replay. It executes each sequence three ways with isolated contexts: Active Dev, the current Dev target, and the ephemeral candidate. It uses the same Dev live-knowledge read view for each comparison; it does not query Main, Live, a game database, game chat, or Discord.
+5. Structured route/entity/source/resolver/turn assertions are scored automatically. Required-fact and forbidden-claim text is shown as a manual checklist because the system cannot safely score arbitrary prose; record a reasoned pass/fail verdict for each checklist. Exact answer wording is not compared.
+6. Fix the expectation or edit the typed patch and replay when a result is unclear. Accept is available only after a passing replay with reviewed expectations and completed checklists. Reject or defer records your decision and reason without changing the trace's review status.
+
+### Create a Dev draft from accepted candidates
+
+1. Mark reviewed evaluation cases that should become permanent regression coverage as golden, with a reason. Load the selected Dev golden set into each candidate’s expectations before replay.
+2. In **Accepted candidates**, select the accepted suggestions to combine. Conflicting edits to the same configuration value are blocked; deselect one or edit and replay it. Separate non-conflicting patches can be combined.
+3. Enter a Dev draft audit reason and select **Run combined check and save Dev draft**. Sparky reruns the selected affected cases and golden cases against Active Dev, the current target, and the merged candidate. Failed assertions, unresolved checklists, conflicts, or a stale base prevent saving.
+4. A successful run creates only a new immutable Dev draft. It does not activate that draft or promote it to Live. Use the existing profile workflow to inspect, validate, replay, and activate it in Dev; promote to Live only through the separate explicit promotion action. Rollback also remains a separate profile operation.
+
+Trace review status is not resolved automatically when a run finishes. After reviewing the result, use the selected trace's review tools to mark each trace `Resolved`, `Deferred`, or back to `New`, with an optional note. Content retention clears captured trace text, review notes, diagnoses, expectation text, and replay output. It preserves review status and typed patch metadata until metadata retention expires the linked trace; expired text is not reconstructed.
+
+Feedback and evaluation cases remain useful review inputs, but they do not fine-tune the local model. There is no automatic self-training or scheduled review in this version.
 
 ## Deployment boundary
 
-The Knowledge explorer, Dev overlays, decision-path view, and live-snapshot metadata are implemented in the AI exporter/service and its static panel. Publish and update both AI copies (the command-line exporter and Windows service payload), then restart the AI Sparky service for code changes. No game-server binary, `perpetuum.ini`, client-settings file, Main/Live restart, or new game API contract is required by this workbench change. Bundle refresh and profile activation remain separate operator actions.
+The Knowledge explorer, Dev overlays, decision-path view, live-snapshot metadata, and Trace Review Workbench are implemented in the AI exporter/service and its static panel. Publish and update both AI copies (the command-line exporter and Windows service payload), then restart the AI Sparky service for code changes. No knowledge bundle regeneration, game-server binary, `perpetuum.ini`, client-settings file, Main/Live restart, or new game API contract is required by this workbench change. Bundle refresh and profile activation remain separate operator actions.

@@ -20,6 +20,9 @@ internal sealed class SparkyConcurrencyLimiter
         return false;
     }
 
+    public bool TryAcquireBackground(SparkyApiProfile profile, int profileLimit, int globalLimit) =>
+        TryAcquire(profile, Math.Max(0, profileLimit - 1), Math.Max(0, globalLimit - 1));
+
     public void Release(SparkyApiProfile profile)
     {
         if (!_profiles.TryGetValue(profile, out var counter) || Interlocked.Decrement(ref counter.Active) < 0)

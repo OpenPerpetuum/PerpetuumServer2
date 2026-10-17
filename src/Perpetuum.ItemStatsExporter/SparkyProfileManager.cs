@@ -147,6 +147,59 @@ internal sealed class SparkyProfileManager
     public bool TryGetSnapshot(SparkyApiProfile profile, out SparkyProfileSnapshot snapshot) =>
         _active.TryGetValue(profile, out snapshot!);
 
+    public bool TryGetTargetSnapshot(SparkyApiProfile profile, out SparkyProfileSnapshot snapshot)
+    {
+        snapshot = null!;
+        if (profile == SparkyApiProfile.Dev && _drafts.TryGetValue(profile, out SparkyProfileRevisionRecord? draft))
+            return draft.IsDraft && TryCreateSnapshot(draft, out snapshot);
+
+        return TryGetSnapshot(profile, out snapshot);
+    }
+
+    public bool TryCreateReviewedCandidateSnapshot(
+        string expectedBaseRevisionId,
+        SparkyProfileDraft configuration,
+        string candidateRevisionId,
+        out SparkyProfileSnapshot snapshot,
+        out IReadOnlyList<string> errors)
+    {
+        snapshot = null!;
+        if (!TryGetTargetSnapshot(SparkyApiProfile.Dev, out SparkyProfileSnapshot target) ||
+            !string.Equals(target.RevisionId, expectedBaseRevisionId, StringComparison.Ordinal))
+        {
+            errors = ["The current Dev draft or active revision changed."];
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(candidateRevisionId) || candidateRevisionId.Length > 80 ||
+            configuration is null || !string.Equals(configuration.BundleVersion, target.BundleVersion, StringComparison.Ordinal))
+        {
+            errors = ["A candidate must use the current Dev bundle and a bounded revision identifier."];
+            return false;
+        }
+
+        errors = Validate(SparkyApiProfile.Dev, configuration);
+        if (errors.Count > 0)
+            return false;
+
+        try
+        {
+            var bundle = _bundles.GetRequired(configuration.BundleVersion);
+            snapshot = new SparkyProfileSnapshot(
+                SparkyApiProfile.Dev,
+                candidateRevisionId,
+                DateTimeOffset.UtcNow,
+                configuration,
+                bundle);
+            return true;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            errors = ["The candidate knowledge bundle is unavailable."];
+            return false;
+        }
+    }
+
     public async Task<SparkyTraceRetentionPolicy> GetTraceRetentionPolicyAsync(
         SparkyApiProfile profile,
         CancellationToken cancellationToken = default)
@@ -296,6 +349,45 @@ internal sealed class SparkyProfileManager
             var revision = NewRevision(profile, configuration, isDraft: true);
             await PersistDraftAsync(revision, reason, cancellationToken).ConfigureAwait(false);
             _drafts[profile] = revision;
+            return new(true, revision.RevisionId);
+        }
+        finally
+        {
+            _mutation.Release();
+        }
+    }
+
+    public async Task<SparkyProfileOperationResult> SaveReviewedDevCandidateAsync(
+        SparkyApiProfile profile,
+        string expectedBaseRevisionId,
+        SparkyProfileDraft mergedConfiguration,
+        string reason,
+        CancellationToken cancellationToken = default)
+    {
+        if (profile != SparkyApiProfile.Dev)
+            return new(false, ErrorCode: "live_requires_promotion");
+        if (string.IsNullOrWhiteSpace(expectedBaseRevisionId) || expectedBaseRevisionId.Length > 80 ||
+            string.IsNullOrWhiteSpace(reason) || reason.Length > 500 || reason.Any(char.IsControl))
+            return new(false, ErrorCode: "invalid_reviewed_candidate");
+
+        await _mutation.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (!TryGetTargetSnapshot(SparkyApiProfile.Dev, out SparkyProfileSnapshot target) ||
+                !string.Equals(target.RevisionId, expectedBaseRevisionId, StringComparison.Ordinal))
+                return new(false, ErrorCode: "dev_target_changed");
+
+            if (mergedConfiguration is null ||
+                !string.Equals(mergedConfiguration.BundleVersion, target.BundleVersion, StringComparison.Ordinal))
+                return new(false, Errors: ["A reviewed candidate must retain the current Dev bundle."], ErrorCode: "invalid_profile");
+
+            IReadOnlyList<string> errors = Validate(SparkyApiProfile.Dev, mergedConfiguration);
+            if (errors.Count > 0)
+                return new(false, Errors: errors, ErrorCode: "invalid_profile");
+
+            var revision = NewRevision(SparkyApiProfile.Dev, mergedConfiguration, isDraft: true);
+            await PersistDraftAsync(revision, reason.Trim(), cancellationToken).ConfigureAwait(false);
+            _drafts[SparkyApiProfile.Dev] = revision;
             return new(true, revision.RevisionId);
         }
         finally

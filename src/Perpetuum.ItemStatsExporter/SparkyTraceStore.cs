@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Perpetuum.ItemStatsExporter;
 
-internal sealed class SparkyTraceStore : ISparkyProfileRepository
+internal sealed partial class SparkyTraceStore : ISparkyProfileRepository, ISparkyTraceReviewRepository
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly string _connectionString;
@@ -187,15 +187,22 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
             query.FromUtc > query.ToUtc ||
             query.Source is not null && !SparkyTraceEventValidator.IsAllowedSource(query.Source, allowAiSource: true) ||
             query.Outcome is not null && !SparkyTraceEventValidator.IsAllowedOutcome(query.Outcome) ||
-            query.Label is not null && !SparkyTraceEventValidator.IsAllowedFeedbackLabel(query.Label))
+            query.Label is not null && !SparkyTraceEventValidator.IsAllowedFeedbackLabel(query.Label) ||
+            query.ReviewStatuses is { Count: > 4 } ||
+            query.ReviewStatuses?.Any(status => !Enum.IsDefined(status)) == true)
         {
-            throw new ArgumentException("Trace query dates must be UTC and in chronological order.", nameof(query));
+            throw new ArgumentException("The trace query is invalid.", nameof(query));
         }
 
+        string[] reviewStatusParameters = query.ReviewStatuses?.Distinct().Select((_, index) => $"$reviewStatus{index}").ToArray() ?? [];
+        string reviewStatusPredicate = reviewStatusParameters.Length == 0
+            ? string.Empty
+            : $"AND COALESCE((SELECT ReviewStatus.Status FROM TraceReviewStatus ReviewStatus WHERE ReviewStatus.Environment = Trace.Environment AND ReviewStatus.RequestId = Trace.RequestId), 'New') IN ({string.Join(", ", reviewStatusParameters)})";
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT RequestId
+        command.CommandText = $"""
+            SELECT RequestId,
+                   COALESCE((SELECT ReviewStatus.Status FROM TraceReviewStatus ReviewStatus WHERE ReviewStatus.Environment = Trace.Environment AND ReviewStatus.RequestId = Trace.RequestId), 'New')
             FROM Trace
             WHERE Environment = $environment
               AND ($fromUtc IS NULL OR RecordedAtUtc >= $fromUtc)
@@ -208,6 +215,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                     WHERE Feedback.Environment = Trace.Environment
                       AND Feedback.RequestId = Trace.RequestId
                       AND Feedback.Label = $label))
+               {reviewStatusPredicate}
             ORDER BY MAX(RecordedAtUtc) DESC
             LIMIT $limit;
             """;
@@ -218,18 +226,20 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         command.Parameters.AddWithValue("$outcome", (object?)query.Outcome ?? DBNull.Value);
         command.Parameters.AddWithValue("$label", (object?)query.Label ?? DBNull.Value);
         command.Parameters.AddWithValue("$limit", limit);
+        foreach ((SparkyReviewStatus status, int index) in (query.ReviewStatuses ?? []).Distinct().Select((status, index) => (status, index)))
+            command.Parameters.AddWithValue(reviewStatusParameters[index], status.ToString());
 
-        var requestIds = new List<Guid>();
+        var requestStatuses = new Dictionary<Guid, SparkyReviewStatus>();
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                requestIds.Add(Guid.Parse(reader.GetString(0)));
+                requestStatuses[Guid.Parse(reader.GetString(0))] = Enum.Parse<SparkyReviewStatus>(reader.GetString(1), ignoreCase: false);
             }
         }
 
-        var summaries = new List<SparkyTraceSummary>(requestIds.Count);
-        foreach (Guid requestId in requestIds)
+        var summaries = new List<SparkyTraceSummary>(requestStatuses.Count);
+        foreach ((Guid requestId, SparkyReviewStatus reviewStatus) in requestStatuses)
         {
             var timeline = await GetTraceAsync(requestId, query.Environment, cancellationToken).ConfigureAwait(false);
             if (timeline is null || timeline.Events.Count == 0)
@@ -248,7 +258,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                 (timelineEvents.LastOrDefault(item => item.Stage is "answer" or "delivery" or "api") ?? timelineEvents[^1]).Outcome,
                 timelineEvents.FirstOrDefault(item => item.Question is not null)?.Question,
                 timelineEvents.LastOrDefault(item => item.Answer is not null)?.Answer,
-                labels));
+                labels,
+                reviewStatus));
         }
 
         return summaries;
@@ -534,8 +545,11 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT ExampleId, RequestId, Question, ExpectedIntent, ExpectedPropertiesJson, CreatedAtUtc, TurnsJson, Note
-            FROM EvaluationExample WHERE Environment = $environment AND Question IS NOT NULL
+            SELECT e.ExampleId, e.RequestId, e.Question, e.ExpectedIntent, e.ExpectedPropertiesJson, e.CreatedAtUtc, e.TurnsJson, e.Note,
+                   EXISTS (
+                       SELECT 1 FROM GoldenEvaluationRevision g
+                       WHERE g.Environment = e.Environment AND g.ExampleId = e.ExampleId AND g.IsCurrent = 1 AND g.Action IN ('Marked', 'Revised'))
+            FROM EvaluationExample e WHERE e.Environment = $environment AND e.Question IS NOT NULL
             ORDER BY CreatedAtUtc DESC, ExampleId DESC LIMIT $limit;
             """;
         command.Parameters.AddWithValue("$environment", environment.ToString());
@@ -559,7 +573,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                 expectedProperties,
                 DateTimeOffset.Parse(reader.GetString(5), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
                 turns,
-                ReadNullableString(reader, 7)));
+                ReadNullableString(reader, 7),
+                reader.GetInt64(8) != 0));
         }
 
         return examples;
@@ -567,11 +582,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
 
     public async Task SaveReplayAsync(SparkyReplayRun replay, CancellationToken cancellationToken = default)
     {
-        if (!IsValidReplay(replay))
-            throw new InvalidDataException("The Sparky replay result is invalid or too large.");
-        string resultsJson = JsonSerializer.Serialize(replay.Results, JsonOptions);
-        if (System.Text.Encoding.UTF8.GetByteCount(resultsJson) > SparkyReplayService.MaximumStoredResultBytes)
-            throw new InvalidDataException("The Sparky replay result is too large to persist.");
+        string resultsJson = SerializeReplayResults(replay);
 
         await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
@@ -586,6 +597,39 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         command.Parameters.AddWithValue("$createdAtUtc", FormatTimestamp(replay.CreatedAtUtc));
         command.Parameters.AddWithValue("$resultsJson", resultsJson);
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task UpdateReplayAsync(SparkyReplayRun replay, CancellationToken cancellationToken = default)
+    {
+        string resultsJson = SerializeReplayResults(replay);
+        await using var connection = await OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            UPDATE ReplayRun
+            SET ActiveRevisionId = $activeRevisionId,
+                CandidateRevisionId = $candidateRevisionId,
+                CreatedAtUtc = $createdAtUtc,
+                ResultsJson = $resultsJson
+            WHERE Environment = $environment AND ReplayId = $replayId;
+            """;
+        command.Parameters.AddWithValue("$environment", replay.Environment.ToString());
+        command.Parameters.AddWithValue("$replayId", replay.ReplayId.ToString("D"));
+        command.Parameters.AddWithValue("$activeRevisionId", replay.ActiveRevisionId);
+        command.Parameters.AddWithValue("$candidateRevisionId", replay.CandidateRevisionId);
+        command.Parameters.AddWithValue("$createdAtUtc", FormatTimestamp(replay.CreatedAtUtc));
+        command.Parameters.AddWithValue("$resultsJson", resultsJson);
+        if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1)
+            throw new KeyNotFoundException("The Sparky replay does not exist.");
+    }
+
+    private static string SerializeReplayResults(SparkyReplayRun replay)
+    {
+        if (!IsValidReplay(replay))
+            throw new InvalidDataException("The Sparky replay result is invalid or too large.");
+        string resultsJson = JsonSerializer.Serialize(replay.Results, JsonOptions);
+        if (System.Text.Encoding.UTF8.GetByteCount(resultsJson) > SparkyReplayService.MaximumStoredResultBytes)
+            throw new InvalidDataException("The Sparky replay result is too large to persist.");
+        return resultsJson;
     }
 
     public async Task<SparkyReplayRun?> GetReplayAsync(
@@ -694,13 +738,74 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         clearFeedbackNotes.Parameters.AddWithValue("$environment", (object?)environment?.ToString() ?? DBNull.Value);
         int feedbackNotesCleared = await clearFeedbackNotes.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
 
+        await using var clearReviewStatusNotes = connection.CreateCommand();
+        clearReviewStatusNotes.Transaction = (SqliteTransaction)transaction;
+        clearReviewStatusNotes.CommandText = """
+            UPDATE TraceReviewStatus SET Note = NULL
+            WHERE Note IS NOT NULL AND EXISTS (
+                SELECT 1 FROM Trace
+                WHERE Trace.Environment = TraceReviewStatus.Environment
+                  AND Trace.RequestId = TraceReviewStatus.RequestId
+                  AND Trace.RecordedAtUtc < $contentCutoff)
+              AND ($environment IS NULL OR Environment = $environment);
+            UPDATE TraceReviewStatusAudit SET Note = NULL
+            WHERE Note IS NOT NULL AND EXISTS (
+                SELECT 1 FROM Trace
+                WHERE Trace.Environment = TraceReviewStatusAudit.Environment
+                  AND Trace.RequestId = TraceReviewStatusAudit.RequestId
+                  AND Trace.RecordedAtUtc < $contentCutoff)
+              AND ($environment IS NULL OR Environment = $environment);
+            UPDATE ReviewGroup SET DiagnosisJson = NULL
+            WHERE DiagnosisJson IS NOT NULL AND EXISTS (
+                SELECT 1 FROM ReviewRunTrace
+                JOIN Trace ON Trace.Environment = ReviewRunTrace.Environment
+                          AND Trace.RequestId = ReviewRunTrace.RequestId
+                WHERE ReviewRunTrace.Environment = ReviewGroup.Environment
+                  AND ReviewRunTrace.RunId = ReviewGroup.RunId
+                  AND Trace.RecordedAtUtc < $contentCutoff)
+              AND ($environment IS NULL OR Environment = $environment);
+            UPDATE ReviewCandidate SET ExpectationsJson = NULL, OperatorReason = NULL,
+                ExpectationsReviewed = 0,
+                ProvenanceJson = json_set(ProvenanceJson,
+                    '$.evidenceReferences', json('[]'),
+                    '$.rationale', 'Evidence text expired under content retention.')
+            WHERE (ExpectationsJson IS NOT NULL OR OperatorReason IS NOT NULL OR
+                   json_array_length(json_extract(ProvenanceJson, '$.evidenceReferences')) > 0 OR
+                   json_extract(ProvenanceJson, '$.rationale') <> 'Evidence text expired under content retention.')
+              AND EXISTS (
+                SELECT 1 FROM ReviewRunTrace
+                JOIN Trace ON Trace.Environment = ReviewRunTrace.Environment
+                          AND Trace.RequestId = ReviewRunTrace.RequestId
+                WHERE ReviewRunTrace.Environment = ReviewCandidate.Environment
+                  AND ReviewRunTrace.RunId = ReviewCandidate.RunId
+                  AND Trace.RecordedAtUtc < $contentCutoff)
+              AND ($environment IS NULL OR Environment = $environment);
+            UPDATE GoldenEvaluationRevision SET Reason = NULL
+            WHERE Reason IS NOT NULL AND EXISTS (
+                SELECT 1 FROM EvaluationExample
+                JOIN Trace ON Trace.Environment = EvaluationExample.Environment
+                          AND Trace.RequestId = EvaluationExample.RequestId
+                WHERE EvaluationExample.Environment = GoldenEvaluationRevision.Environment
+                  AND EvaluationExample.ExampleId = GoldenEvaluationRevision.ExampleId
+                  AND Trace.RecordedAtUtc < $contentCutoff)
+              AND ($environment IS NULL OR Environment = $environment);
+            """;
+        clearReviewStatusNotes.Parameters.AddWithValue("$contentCutoff", FormatTimestamp(now - contentRetention));
+        clearReviewStatusNotes.Parameters.AddWithValue("$environment", (object?)environment?.ToString() ?? DBNull.Value);
+        await clearReviewStatusNotes.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+
         int deleted = 0;
         foreach (string statement in new[]
         {
             "DELETE FROM Feedback WHERE NOT EXISTS (SELECT 1 FROM Trace WHERE Trace.Environment = Feedback.Environment AND Trace.RequestId = Feedback.RequestId AND Trace.RecordedAtUtc >= $metadataCutoff) AND ($environment IS NULL OR Environment = $environment);",
             "DELETE FROM EvaluationExample WHERE NOT EXISTS (SELECT 1 FROM Trace WHERE Trace.Environment = EvaluationExample.Environment AND Trace.RequestId = EvaluationExample.RequestId AND Trace.RecordedAtUtc >= $metadataCutoff) AND ($environment IS NULL OR Environment = $environment);",
             "DELETE FROM ReplayRun WHERE CreatedAtUtc < $metadataCutoff AND ($environment IS NULL OR Environment = $environment);",
-            "DELETE FROM Trace WHERE RecordedAtUtc < $metadataCutoff AND ($environment IS NULL OR Environment = $environment);"
+            "DELETE FROM Trace WHERE RecordedAtUtc < $metadataCutoff AND ($environment IS NULL OR Environment = $environment);",
+            "DELETE FROM ReviewRun WHERE EXISTS (SELECT 1 FROM ReviewRunTrace rrt WHERE rrt.Environment = ReviewRun.Environment AND rrt.RunId = ReviewRun.RunId AND NOT EXISTS (SELECT 1 FROM Trace WHERE Trace.Environment = rrt.Environment AND Trace.RequestId = rrt.RequestId)) AND ($environment IS NULL OR Environment = $environment);",
+            "UPDATE TraceReviewStatusAudit SET ReviewRunId = NULL WHERE ReviewRunId IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ReviewRun WHERE ReviewRun.Environment = TraceReviewStatusAudit.Environment AND ReviewRun.RunId = TraceReviewStatusAudit.ReviewRunId) AND ($environment IS NULL OR Environment = $environment);",
+            "DELETE FROM TraceReviewStatusAudit WHERE NOT EXISTS (SELECT 1 FROM Trace WHERE Trace.Environment = TraceReviewStatusAudit.Environment AND Trace.RequestId = TraceReviewStatusAudit.RequestId) AND ($environment IS NULL OR Environment = $environment);",
+            "DELETE FROM TraceReviewStatus WHERE NOT EXISTS (SELECT 1 FROM Trace WHERE Trace.Environment = TraceReviewStatus.Environment AND Trace.RequestId = TraceReviewStatus.RequestId) AND ($environment IS NULL OR Environment = $environment);",
+            "DELETE FROM GoldenEvaluationRevision WHERE NOT EXISTS (SELECT 1 FROM EvaluationExample WHERE EvaluationExample.Environment = GoldenEvaluationRevision.Environment AND EvaluationExample.ExampleId = GoldenEvaluationRevision.ExampleId) AND ($environment IS NULL OR Environment = $environment);"
         })
         {
             await using var delete = connection.CreateCommand();
@@ -708,7 +813,9 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
             delete.CommandText = statement;
             delete.Parameters.AddWithValue("$metadataCutoff", FormatTimestamp(now - metadataRetention));
             delete.Parameters.AddWithValue("$environment", (object?)environment?.ToString() ?? DBNull.Value);
-            deleted += await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            int affected = await delete.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            if (statement.StartsWith("DELETE ", StringComparison.Ordinal))
+                deleted += affected;
         }
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return new SparkyTraceRetentionResult(cleared, deleted, replayContentCleared, evaluationQuestionsCleared, feedbackNotesCleared);
@@ -846,6 +953,7 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
         EnsureColumn(connection, "Trace", "SelectedEvidenceJson", "TEXT NULL");
         EnsureColumn(connection, "Trace", "RouteDecisionJson", "TEXT NULL");
         EnsureColumn(connection, "Trace", "ResolverDiagnosticsJson", "TEXT NULL");
+        InitializeReviewSchema(connection);
     }
 
     private static async Task InsertAuditAsync(
@@ -1099,6 +1207,8 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
                 SparkyTraceEventValidator.IsContentTextValid(property, 80)) &&
             (result.ExpectedIntent is null || result.ExpectedIntent.Length <= 64) &&
             IsValidReplayOutput(result.Active) && IsValidReplayOutput(result.Candidate) &&
+            (result.Baseline is null || IsValidReplayOutput(result.Baseline)) &&
+            IsValidReplayAssertions(result.Assertions, SparkyEvaluationValidator.MaximumExpectationEntries + 1) &&
             (result.Turns is null || result.Turns is { Count: > 0 and <= SparkyEvaluationValidator.MaximumTurns } &&
              IsValidReplayTurnSequence(result)));
     }
@@ -1121,13 +1231,21 @@ internal sealed class SparkyTraceStore : ISparkyProfileRepository
     {
         if (turn is null || !SparkyTraceEventValidator.IsContentTextValid(turn.Question, SparkyEvaluationValidator.MaximumTurnCharacters) ||
             turn.Expected is null || !string.Equals(turn.Question, turn.Expected.Question, StringComparison.Ordinal) ||
-            !IsValidReplayOutput(turn.Active) || !IsValidReplayOutput(turn.Candidate))
+            !IsValidReplayOutput(turn.Active) || !IsValidReplayOutput(turn.Candidate) ||
+            turn.Baseline is not null && !IsValidReplayOutput(turn.Baseline) ||
+            !IsValidReplayAssertions(turn.Assertions, SparkyEvaluationValidator.MaximumExpectationEntries))
             return false;
 
         return SparkyEvaluationValidator.TryValidate(
             new SparkyEvaluationExampleRequest(Guid.NewGuid(), turn.Expected.ExpectedIntent, turn.Expected.ExpectedProperties ?? [], [turn.Expected]),
             out _);
     }
+
+    private static bool IsValidReplayAssertions(IReadOnlyList<SparkyReplayAssertion>? assertions, int maximumCount) =>
+        assertions is null || assertions.Count <= maximumCount && assertions.All(assertion =>
+            assertion is not null && SparkyTraceEventValidator.IsContentTextValid(assertion.Name, 80) &&
+            SparkyTraceEventValidator.IsContentTextValid(assertion.Expected, 200) &&
+            SparkyTraceEventValidator.IsContentTextValid(assertion.Actual, 500));
 
     private static bool IsValidReplayOutput(SparkyReplayOutput? output) =>
         output is not null && !string.IsNullOrWhiteSpace(output.Status) &&

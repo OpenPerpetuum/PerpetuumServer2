@@ -37,6 +37,73 @@
       <div id="glossary-entries" class="glossary-entries"></div>
     </section>
 
+    <section class="panel-card" id="trace-review-workbench">
+      <div class="section-heading">
+        <div><p class="eyebrow">Operator-guided diagnostics</p><h2>Trace Review Workbench</h2></div>
+        <button id="review-refresh-runs" class="quiet-button" type="button">Refresh runs</button>
+      </div>
+      <p class="muted">Review selected traces with the local model, inspect its diagnosis and candidate settings, then replay before saving. All changes target a new Dev draft. This workflow cannot activate or promote a profile.</p>
+      <form id="review-filter-form" class="filters">
+        <label>Trace profile<select id="review-profile"><option>Dev</option><option>Live</option></select><small class="field-help">This selects traces to diagnose. Candidates still target the current Dev draft or active Dev revision.</small></label>
+        <label>From (UTC)<input id="review-from-utc" type="datetime-local"></label>
+        <label>To (UTC)<input id="review-to-utc" type="datetime-local"></label>
+        <label>Source<select id="review-source"><option value="">Any</option><option>Game</option><option>Discord</option><option>AI</option></select></label>
+        <label>Outcome<input id="review-outcome" maxlength="64" placeholder="not_found"></label>
+        <label>Review status<select id="review-statuses" multiple size="4" aria-describedby="review-status-help"><option value="New" selected>New</option><option value="InReview">In review</option><option value="Resolved">Resolved</option><option value="Deferred">Deferred</option></select><small id="review-status-help" class="field-help">Starting a run requires selected traces to still be New.</small></label>
+        <label>Feedback label<select id="review-feedback-label"><option value="">Any</option><option value="wrong_route">Wrong route</option><option value="missed_entity">Missed entity</option><option value="retrieval_miss">Retrieval miss</option><option value="incorrect_fact">Incorrect fact</option><option value="language">Language / translation</option><option value="style">Style / format</option><option value="context">Context / follow-up</option><option value="delivery">Delivery</option><option value="infrastructure">Infrastructure</option></select></label>
+        <label>Maximum traces<select id="review-max-traces"><option>25</option><option selected>100</option><option>200</option></select></label>
+      </form>
+      <label>Initial grouping (optional JSON)<textarea id="review-initial-groups" rows="3" spellcheck="false" placeholder="Leave empty for automatic groups, or provide an exact partition of selected request IDs."></textarea><small class="field-help">Use grouping before starting if you want to split or merge traces before the worker analyzes them.</small></label>
+      <button id="review-group-selected" class="quiet-button" type="button">Put selected traces in one group</button>
+      <div class="button-row"><button id="review-preview" class="quiet-button" type="button">Preview matching traces</button><button id="review-start" class="primary-button" type="button" disabled>Start review for selected</button></div>
+      <p id="review-preview-summary" class="muted" role="status" aria-live="polite">Preview traces before starting a run. Content capture availability is shown per trace.</p>
+      <div id="review-preview-list" class="review-preview-list"></div>
+      <div class="review-grid">
+        <section class="review-form">
+          <h3>Saved runs</h3>
+          <label>Run<select id="review-run-select"><option value="">Load review runs</option></select></label>
+          <div class="button-row"><button id="review-load-runs" class="quiet-button" type="button">Load runs</button><button id="review-load-run" class="quiet-button" type="button" disabled>Open selected run</button></div>
+          <p id="review-run-summary" class="muted" role="status" aria-live="polite">Select a run to inspect its progress and target version.</p>
+          <div class="button-row"><button id="review-cancel-run" class="quiet-button" type="button" disabled>Cancel run</button><button id="review-resume-run" class="quiet-button" type="button" disabled>Resume interrupted run</button></div>
+        </section>
+        <section class="review-form">
+          <h3>Group membership</h3>
+          <p class="muted">Optional: split or merge traces before analysis. Edit the JSON as an exact partition of every selected trace request ID; each ID must appear once.</p>
+          <label class="wide-field">Membership groups (JSON)<textarea id="review-membership-json" rows="5" spellcheck="false" placeholder="[[&quot;request-guid-1&quot;,&quot;request-guid-2&quot;]]"></textarea></label>
+          <button id="review-save-membership" class="quiet-button" type="button" disabled>Save grouping and re-run diagnosis</button>
+        </section>
+      </div>
+      <div class="review-workbench-layout">
+        <section class="review-form">
+          <h3>Diagnosis groups</h3>
+          <p class="field-help">A group contains traces that share a recorded route, resolver, and evidence signature. Model findings are suggestions until reviewed.</p>
+          <div id="review-group-list" class="review-entity-list"><p class="muted">Open a saved run to load groups.</p></div>
+        </section>
+        <section class="review-form">
+          <h3>Candidate review</h3>
+          <p id="review-candidate-help" class="muted">Select a group to inspect its diagnosis and candidate variants.</p>
+          <div id="review-candidate-list" class="review-entity-list"></div>
+          <div id="review-candidate-detail" class="review-candidate-detail"></div>
+          <div class="live-knowledge-summary">
+            <h4>Golden regression cases</h4>
+            <p class="muted">Golden cases are reviewed examples used to catch regressions. Load the Dev golden set and select the cases relevant to this candidate.</p>
+            <button id="review-load-goldens" class="quiet-button" type="button">Load Dev golden cases</button>
+            <div id="review-golden-list" class="review-entity-list"></div>
+          </div>
+          <label>Operator decision reason<input id="review-decision-reason" maxlength="500" placeholder="Why did you accept, reject, or defer this candidate?"></label>
+        </section>
+      </div>
+      <section class="review-form review-combined-form">
+        <h3>Combined candidate check</h3>
+        <p class="muted">Select accepted candidates to replay their combined effect against all affected traces and chosen golden cases. A passing combined replay saves a new Dev draft only. It does not activate or promote that draft.</p>
+        <div id="review-accepted-candidates" class="review-entity-list"><p class="muted">Open a run to list accepted candidates.</p></div>
+        <label>Dev draft audit reason<input id="review-apply-reason" maxlength="400" placeholder="Why should these reviewed changes become a Dev draft?"></label>
+        <button id="review-apply-candidates" class="primary-button" type="button" disabled>Run combined check and save Dev draft</button>
+        <div id="review-combined-result" class="review-candidate-detail" aria-live="polite"></div>
+      </section>
+      <p id="review-workbench-message" class="message" role="status" aria-live="polite"></p>
+    </section>
+
     <section class="panel-card">
       <div class="section-heading">
         <div><p class="eyebrow">Operations</p><h2>Tunnels</h2></div>
@@ -201,6 +268,13 @@
       </div>
       <section id="review-tools" class="review-tools" hidden>
         <div class="review-grid">
+          <form id="trace-review-status-form" class="review-form">
+            <h3>Review status</h3>
+            <p class="muted">Status is separate from feedback labels and evaluation cases. Use it to track whether an operator has reviewed this trace.</p>
+            <label>Status<select id="trace-review-status"><option value="New">New</option><option value="InReview">In review</option><option value="Resolved">Resolved</option><option value="Deferred">Deferred</option></select></label>
+            <label>Audit note (optional)<textarea id="trace-review-status-note" maxlength="500" rows="2"></textarea></label>
+            <button class="quiet-button" type="submit">Save review status</button>
+          </form>
           <form id="feedback-form" class="review-form">
             <h3>Label this trace</h3>
             <label>Issue<select id="feedback-label"><option value="wrong_route">Wrong route</option><option value="missed_entity">Missed entity</option><option value="retrieval_miss">Retrieval miss</option><option value="incorrect_fact">Incorrect fact</option><option value="language">Language / translation</option><option value="style">Style / format</option><option value="context">Context / follow-up</option><option value="delivery">Delivery</option><option value="infrastructure">Infrastructure</option></select></label>
