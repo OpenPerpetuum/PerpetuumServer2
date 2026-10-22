@@ -65,6 +65,7 @@ where accountID = @accountID and active = 1").SetParameter("@accountID", request
                 bool inUse = record.GetValue<bool>("inuse");
                 string avatar = record.GetValue<string>("avatar");
                 long rootEid = record.GetValue<long>("rooteid");
+                long activeChassis = record.GetValue<long>("activechassis");
 
                 DockingBase currentDockingBase = _dockingBaseHelper.GetDockingBase(currentBaseEID);
                 DockingBase homeDockingBase = _dockingBaseHelper.GetDockingBase(homeBaseEID);
@@ -73,6 +74,7 @@ where accountID = @accountID and active = 1").SetParameter("@accountID", request
                 {
                     {k.characterID, characterID},
                     {k.rootEID, rootEid},
+                    {"activechassis", activeChassis},
                     {k.moodMessage, moodMessage},
                     {k.lastUsed, lastUsed},
                     {k.creation, creation},
