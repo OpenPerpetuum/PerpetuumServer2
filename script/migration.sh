@@ -131,6 +131,17 @@ else
     # Add test account (user: test, pass: test)
     runSqlCmd "/migration/Tools/TOOL_test_account.sql"
 
+    # Post-migration sanity check: every patch discovered above should be recorded.
+    # Lenient by design (migration is lenient) — warn loudly, never fail the boot on this.
+    EXPECTED_COUNT=$(find /migration/Patches -maxdepth 1 -mindepth 1 -type d 2>/dev/null | wc -l)
+    if [ -z "${MAX_PATCH:-}" ]; then
+        APPLIED_COUNT=$(sqlcmd -S db -d perpetuumsa -C -U sa -P "${DB_PASSWORD}" -W -s '|' -h -1 -Q "SELECT COUNT(*) FROM dbo.schema_migrations" 2>/dev/null || true)
+        APPLIED_COUNT=$(echo "$APPLIED_COUNT" | tr -d ' \r')
+        if [ -n "$APPLIED_COUNT" ] && [ "$APPLIED_COUNT" != "$EXPECTED_COUNT" ]; then
+            echo "==> WARNING: schema_migrations has $APPLIED_COUNT rows but $EXPECTED_COUNT patches were discovered — some patches may not have applied cleanly"
+        fi
+    fi
+
     if [ -z "${MAX_PATCH:-}" ]; then
         echo "==> Creating compressed migration database snapshot..."
         set +x

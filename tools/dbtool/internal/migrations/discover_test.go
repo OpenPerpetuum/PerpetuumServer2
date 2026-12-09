@@ -34,9 +34,9 @@ func TestDiscoverPatchesFromRepo(t *testing.T) {
 		t.Fatalf("Discover() error: %v", err)
 	}
 
-	// We expect 44 patches (8 Pre_Alpha + 36 Live)
-	if len(patches) != 44 {
-		t.Errorf("len(patches) = %d, want 44", len(patches))
+	// We expect 45 patches (8 Pre_Alpha + 37 Live)
+	if len(patches) != 45 {
+		t.Errorf("len(patches) = %d, want 45", len(patches))
 	}
 
 	// First should be Pre_Alpha_0
@@ -44,10 +44,10 @@ func TestDiscoverPatchesFromRepo(t *testing.T) {
 		t.Errorf("patches[0].Version = %q, want %q", patches[0].Version, "Pre_Alpha_0")
 	}
 
-	// Last should be Live_36
+	// Last should be Live_37
 	last := patches[len(patches)-1]
-	if last.Version != "Live_36" {
-		t.Errorf("patches[last].Version = %q, want %q", last.Version, "Live_36")
+	if last.Version != "Live_37" {
+		t.Errorf("patches[last].Version = %q, want %q", last.Version, "Live_37")
 	}
 
 	// All patches should have at least one SQL file
