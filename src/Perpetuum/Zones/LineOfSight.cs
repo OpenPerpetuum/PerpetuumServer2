@@ -198,8 +198,11 @@ namespace Perpetuum.Zones
             int stepY = direction.Y >= 0 ? 1 : -1;
             int size = heightfield.ChunkSize;
 
-            int chunkX = (int) (origin.X / size);
-            int chunkY = (int) (origin.Y / size);
+            // Floor, not truncation: negative coordinates must land in the chunk that actually
+            // contains them (e.g. origin.X = -1.5 -> chunk -1, not chunk 0), otherwise the starting
+            // chunk is skipped and the pre-check can report a ray as clear without ever checking it.
+            int chunkX = (int) Math.Floor(origin.X / size);
+            int chunkY = (int) Math.Floor(origin.Y / size);
             float tMaxX = NextChunkBoundary(origin.X, direction.X, chunkX, size, stepX);
             float tMaxY = NextChunkBoundary(origin.Y, direction.Y, chunkY, size, stepY);
             float tDeltaX = direction.X != 0 ? size / Math.Abs(direction.X) : float.PositiveInfinity;

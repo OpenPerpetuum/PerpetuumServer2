@@ -112,6 +112,40 @@ namespace Perpetuum.Tests.Unit
             Assert.False(result.hit);
         }
 
+        [Fact]
+        public void Los_precheck_never_changes_the_result_for_negative_origin_coordinates()
+        {
+            TestZone zone = CreateZoneWithGrownPlant();
+
+            // Brute-force sweep of negative-origin rays: the coarse pre-check must agree with
+            // the exact per-tile loop for every ray, including rays whose starting chunk
+            // truncates to a different (in-range) chunk.
+            for (int i = 0; i < 60; i++)
+            {
+                float ox = -0.5f - (i % 4) * 10f;   // -0.5, -10.5, -20.5, -30.5
+                float oy = 20f + (i % 4) * 8f;        // 20..44
+                float z = 18f + (i % 3) * 2f;         // 18..22 (below the plant's blocking height)
+                float distance = 45f + (i % 7) * 2f;  // 45..57
+
+                Perpetuum.Units.Unit shooter = CreateShooter(new Position(ox, oy, z - 1f));
+                Position target = new Position(ox + distance, oy, z - 1f);
+
+                LOSResult withPrecheck = zone.IsInLineOfSight(shooter, target, false);
+
+                LineOfSight.HeightfieldPrecheck = false;
+                try
+                {
+                    LOSResult withoutPrecheck = zone.IsInLineOfSight(shooter, target, false);
+                    Assert.Equal(withoutPrecheck.hit, withPrecheck.hit);
+                    Assert.Equal(withoutPrecheck.blockingFlags, withPrecheck.blockingFlags);
+                }
+                finally
+                {
+                    LineOfSight.HeightfieldPrecheck = true;
+                }
+            }
+        }
+
         private static TestZone CreateZoneWithGrownPlant()
         {
             TestZone zone = CreateZone(out _, out Layer<BlockingInfo> blocks);
