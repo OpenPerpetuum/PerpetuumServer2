@@ -31,9 +31,7 @@ namespace Perpetuum.Network
             _socket.NoDelay = true;
             _socket.ReceiveBufferSize = RECEIVE_BUFFER_SIZE;
             _socket.SendBufferSize = SEND_BUFFER_SIZE;
-            var keepAliveTime = new TimeSpan(2, 0, 0); // 2 hours
-            var keepAliveInterval = new TimeSpan(0, 0, 5); // 5 seconds
-            _socket.SetKeepAlive(true, keepAliveTime, keepAliveInterval);
+            _socket.SetKeepAlive(true, TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(5));
 
             _activity = new ConnectionActivity(DateTime.Now);
 
