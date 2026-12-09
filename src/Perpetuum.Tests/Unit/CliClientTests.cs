@@ -62,6 +62,19 @@ namespace Perpetuum.Tests.Unit
         }
 
         [Fact]
+        public void CommandLineOptions_parses_password_hash_arguments()
+        {
+            var options = CommandLineOptions.Parse(new[] { "--password-hash", "AB12" });
+            Assert.Equal("AB12", options.PasswordHash);
+
+            var options2 = CommandLineOptions.Parse(new[] { "--password-hash=CD34" });
+            Assert.Equal("CD34", options2.PasswordHash);
+
+            var options3 = CommandLineOptions.Parse(new[] { "--hash=EF56" });
+            Assert.Equal("EF56", options3.PasswordHash);
+        }
+
+        [Fact]
         public void CommandLineOptions_parses_create_character_arguments_correctly()
         {
             var args = new[]
@@ -215,6 +228,7 @@ namespace Perpetuum.Tests.Unit
             {
                 { k.characterID, 102 },
                 { k.rootEID, 1000102L },
+                { k.activechassis, 9000002L },
                 { k.nick, "BetaScout" },
                 { k.docked, 0 }, // int 0 from Genxy
                 { k.zoneID, 3 },
@@ -248,12 +262,14 @@ namespace Perpetuum.Tests.Unit
             Assert.Equal("AlphaPilot", first.Nick);
             Assert.True(first.IsDocked);
             Assert.Equal("The Syndicate Outpost", first.BaseName);
+            Assert.Equal(0L, first.ActiveChassis); // absent in payload -> 0
 
             var second = listResult.Characters[1];
             Assert.Equal(102, second.CharacterId);
             Assert.Equal("BetaScout", second.Nick);
             Assert.False(second.IsDocked);
             Assert.Equal(3, second.ZoneId);
+            Assert.Equal(9000002L, second.ActiveChassis);
         }
 
         [Fact]

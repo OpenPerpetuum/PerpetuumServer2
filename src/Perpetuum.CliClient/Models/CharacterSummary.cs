@@ -13,6 +13,7 @@ namespace Perpetuum.CliClient.Models
         public string BaseName { get; init; } = string.Empty;
         public long HomeBaseEid { get; init; }
         public string HomeBaseName { get; init; } = string.Empty;
+        public long ActiveChassis { get; init; }
         public int? ZoneId { get; init; }
         public long Credit { get; init; }
         public DateTime? Creation { get; init; }
@@ -40,6 +41,7 @@ namespace Perpetuum.CliClient.Models
                 BaseName = dict.GetString(k.baseName),
                 HomeBaseEid = dict.GetLong(k.homeBaseEID),
                 HomeBaseName = dict.GetString(k.homeBaseName),
+                ActiveChassis = dict.GetLong(k.activechassis),
                 ZoneId = zoneId,
                 Credit = dict.GetLong(k.credit),
                 Creation = dict.GetDateTime(k.creation),

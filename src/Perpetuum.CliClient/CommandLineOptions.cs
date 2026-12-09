@@ -163,6 +163,10 @@ namespace Perpetuum.CliClient
                             options.Email = arg.Substring(8);
                         else if (arg.StartsWith("--password=", StringComparison.OrdinalIgnoreCase))
                             options.Password = arg.Substring(11);
+                        else if (arg.StartsWith("--password-hash=", StringComparison.OrdinalIgnoreCase))
+                            options.PasswordHash = arg.Substring(16);
+                        else if (arg.StartsWith("--hash=", StringComparison.OrdinalIgnoreCase))
+                            options.PasswordHash = arg.Substring(7);
                         else if (arg.StartsWith("--character=", StringComparison.OrdinalIgnoreCase))
                             options.Character = arg.Substring(12);
                         else if (arg.StartsWith("--create-char=", StringComparison.OrdinalIgnoreCase))
