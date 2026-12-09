@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,16 +63,16 @@ func RecordVersion(ctx context.Context, d *db.DB, version, sourceFile string) er
 	if err := EnsureMigrationsTable(ctx, d); err != nil {
 		return err
 	}
-	sourceExpr := "NULL"
-	if sourceFile != "" {
-		sourceExpr = fmt.Sprintf("'%s'", sourceFile)
-	}
-	query := fmt.Sprintf(
-		"IF NOT EXISTS (SELECT 1 FROM dbo.schema_migrations WHERE version = '%s') INSERT INTO dbo.schema_migrations (version, source_file) VALUES ('%s', %s)",
-		version, version, sourceExpr,
+	source := sql.NullString{String: sourceFile, Valid: sourceFile != ""}
+	_, err := d.ExecContext(ctx, `
+		IF NOT EXISTS (SELECT 1 FROM dbo.schema_migrations WHERE version = @version)
+			INSERT INTO dbo.schema_migrations (version, source_file) VALUES (@version, @source_file)`,
+		sql.Named("version", version), sql.Named("source_file", source),
 	)
-	_, err := d.ExecSQL(ctx, query)
-	return err
+	if err != nil {
+		return fmt.Errorf("record version %s: %w", version, err)
+	}
+	return nil
 }
 
 // Plan represents the result of comparing applied vs available migrations.
