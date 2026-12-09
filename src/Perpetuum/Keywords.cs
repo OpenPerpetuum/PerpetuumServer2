@@ -908,6 +908,7 @@ namespace Perpetuum
         public const string robotInfo = "robotInfo";
         public const string robotShell = "robotshell";
         public const string role = "role";
+        public const string activechassis = "activechassis";
         public const string rootEID = "rootEID";
         public const string rounds = "rounds";
         public const string roundsWon = "roundsWon";

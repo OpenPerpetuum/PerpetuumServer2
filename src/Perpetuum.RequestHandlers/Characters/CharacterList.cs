@@ -74,7 +74,7 @@ where accountID = @accountID and active = 1").SetParameter("@accountID", request
                 {
                     {k.characterID, characterID},
                     {k.rootEID, rootEid},
-                    {"activechassis", activeChassis},
+                    {k.activechassis, activeChassis},
                     {k.moodMessage, moodMessage},
                     {k.lastUsed, lastUsed},
                     {k.creation, creation},

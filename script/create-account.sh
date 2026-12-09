@@ -273,10 +273,12 @@ SELECT @newAccountId AS [accountID], @accLevel AS [accLevel], 'SUCCESS' AS [stat
 EOF
 )
 
-# Run sqlcmd inside db container
-OUTPUT=$(compose exec -T db /bin/bash -c "
-/opt/mssql-tools18/bin/sqlcmd -S localhost -C -U sa -P \"\$MSSQL_SA_PASSWORD\" -d perpetuumsa -W -h -1 -s '|' -Q \"${SQL_SCRIPT}\"
-" 2>&1)
+# Run sqlcmd inside db container. The SQL is passed via the container environment (not the
+# command line) so embedded quotes (e.g. the JSON campaignId) are never re-parsed by a nested
+# bash -c argument.
+OUTPUT=$(compose exec -T -e SQL_SCRIPT="${SQL_SCRIPT}" db /bin/bash -c '
+/opt/mssql-tools18/bin/sqlcmd -S localhost -C -U sa -P "$MSSQL_SA_PASSWORD" -d perpetuumsa -W -h -1 -s '"'"'|'"'"' -Q "$SQL_SCRIPT"
+' 2>&1)
 
 # Check for database execution errors
 if [ $? -ne 0 ]; then
