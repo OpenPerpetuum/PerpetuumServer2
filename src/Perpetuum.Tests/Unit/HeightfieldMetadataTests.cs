@@ -1,4 +1,5 @@
 using Perpetuum.Zones.Terrains;
+using System.Threading;
 using Xunit;
 
 namespace Perpetuum.Tests.Unit
@@ -241,6 +242,69 @@ namespace Perpetuum.Tests.Unit
             metadata.MarkDirtyTile(5, 5);
             metadata.RecomputeDirty(altLayer);
             Assert.Equal(10f, metadata.GlobalMaxHeight);
+        }
+
+        [Fact]
+        public void Concurrent_marking_and_recomputing_never_loses_a_dirty_chunk()
+        {
+            // Plant growth marks chunks dirty from a background thread while the zone tick
+            // thread re-bakes them; the dirty set must never tear or lose an increment.
+            const int width = 64;
+            const int height = 64;
+            var rawData = new ushort[width * height];
+            var altLayer = new AltitudeLayer(rawData, width, height);
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    altLayer[x, y] = (ushort)(10 * 32);
+                }
+            }
+
+            var metadata = HeightfieldMetadata.ExtractFrom(altLayer, null, chunkSize: 16);
+
+            using var stop = new ManualResetEventSlim(false);
+            var writer = new Thread(() =>
+            {
+                int i = 0;
+                while (!stop.IsSet)
+                {
+                    metadata.MarkDirtyTile((i * 7) % width, (i * 11) % height);
+                    i++;
+                }
+            });
+            var reader = new Thread(() =>
+            {
+                while (!stop.IsSet)
+                {
+                    metadata.RecomputeDirty(altLayer);
+                }
+            });
+
+            writer.Start();
+            reader.Start();
+            Thread.Sleep(500);
+            stop.Set();
+            writer.Join();
+            reader.Join();
+
+            metadata.RecomputeDirty(altLayer);
+
+            Assert.False(metadata.HasDirtyChunks);
+            Assert.Equal(0, metadata.DirtyChunkCount);
+
+            // Final bounds must match a fresh sequential bake: no chunk was left stale.
+            var reference = HeightfieldMetadata.ExtractFrom(altLayer, null, chunkSize: 16);
+            for (int cy = 0; cy < metadata.ChunksY; cy++)
+            {
+                for (int cx = 0; cx < metadata.ChunksX; cx++)
+                {
+                    metadata.GetChunkBounds(cx, cy, out float min, out float max);
+                    reference.GetChunkBounds(cx, cy, out float refMin, out float refMax);
+                    Assert.Equal(refMin, min);
+                    Assert.Equal(refMax, max);
+                }
+            }
         }
 
         [Fact]

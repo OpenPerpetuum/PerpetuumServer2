@@ -109,6 +109,37 @@ namespace Perpetuum.Tests.Unit
             Assert.Equal(TimeSpan.FromSeconds(2), total);
         }
 
+        [Fact]
+        public void Flush_pending_idle_time_hands_accumulated_time_over_once()
+        {
+            TestZone zone = CreateZone();
+            RecordingUnit unit = new RecordingUnit { Eid = 1 };
+            unit.AddToZone(zone, new Position(0, 0, 0));
+
+            // Three 200ms ticks accumulate 600ms of throttled time (no idle second yet).
+            for (int i = 0; i < 3; i++)
+            {
+                zone.Update(Tick);
+            }
+
+            TimeSpan flushed = zone.FlushPendingIdleTime();
+            Assert.Equal(TimeSpan.FromMilliseconds(600), flushed);
+
+            // The timer was reset: a second flush hands over nothing.
+            Assert.Equal(TimeSpan.Zero, zone.FlushPendingIdleTime());
+        }
+
+        [Fact]
+        public void Flush_pending_idle_time_with_nothing_accumulated_returns_zero()
+        {
+            TestZone zone = CreateZone();
+            RecordingUnit unit = new RecordingUnit { Eid = 1 };
+            unit.AddToZone(zone, new Position(0, 0, 0));
+
+            // A player arrived before any throttled interval accumulated.
+            Assert.Equal(TimeSpan.Zero, zone.FlushPendingIdleTime());
+        }
+
         private static TestZone CreateZone()
         {
             TestZone zone = new TestZone();

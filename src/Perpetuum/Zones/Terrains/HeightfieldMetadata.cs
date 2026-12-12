@@ -17,8 +17,11 @@ namespace Perpetuum.Zones.Terrains
     /// chunks dirty via MarkDirtyTile/MarkDirtyArea, and RecomputeDirty re-bakes only those chunks.
     /// The compact per-chunk min/max arrays are never rebuilt in full except via RecomputeAll.
     ///
-    /// Threading: marking and re-baking run on the zone tick thread; consumers (LineOfSight) read
-    /// the bounds lock-free from any thread, the same benign-race assumption the terrain layers
+    /// Threading: TerrainUpdateMonitor marks chunks dirty from the threads that mutate the layers
+    /// (plant growth runs on a background Task; terraforming/PBS construction on their own threads),
+    /// while Zone.Update re-bakes on the zone tick thread. Both paths are serialized by an internal
+    /// lock, so the dirty set and the count never tear or lose an increment. Consumers (LineOfSight)
+    /// read the bounds lock-free from any thread, the same benign-race assumption the terrain layers
     /// themselves already live under. While HasDirtyChunks is true, bounds may be stale in either
     /// direction and consumers must not trust them for early-outs.
     /// </summary>
@@ -37,6 +40,7 @@ namespace Perpetuum.Zones.Terrains
 
         private readonly BitArray _dirtyChunks;
         private int _dirtyCount;
+        private readonly object _dirtyLock = new object();
 
         /// <summary>
         /// Highest (altitude + blocking) height over the whole map, in altitude units.
@@ -57,9 +61,15 @@ namespace Perpetuum.Zones.Terrains
             _dirtyChunks = new BitArray(ChunksX * ChunksY);
         }
 
-        public bool HasDirtyChunks => _dirtyCount > 0;
+        public bool HasDirtyChunks
+        {
+            get { lock (_dirtyLock) return _dirtyCount > 0; }
+        }
 
-        public int DirtyChunkCount => _dirtyCount;
+        public int DirtyChunkCount
+        {
+            get { lock (_dirtyLock) return _dirtyCount; }
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void MarkDirtyTile(int tileX, int tileY)
@@ -67,7 +77,10 @@ namespace Perpetuum.Zones.Terrains
             if (tileX < 0 || tileX >= Width || tileY < 0 || tileY >= Height)
                 return;
 
-            MarkDirtyChunk(tileX / ChunkSize, tileY / ChunkSize);
+            lock (_dirtyLock)
+            {
+                MarkDirtyChunk(tileX / ChunkSize, tileY / ChunkSize);
+            }
         }
 
         public void MarkDirtyArea(Area area)
@@ -81,15 +94,19 @@ namespace Perpetuum.Zones.Terrains
             int cy1 = Math.Max(0, area.Y1 / ChunkSize);
             int cx1 = Math.Max(0, area.X1 / ChunkSize);
 
-            for (int cy = cy1; cy <= y2 / ChunkSize; cy++)
+            lock (_dirtyLock)
             {
-                for (int cx = cx1; cx <= x2 / ChunkSize; cx++)
+                for (int cy = cy1; cy <= y2 / ChunkSize; cy++)
                 {
-                    MarkDirtyChunk(cx, cy);
+                    for (int cx = cx1; cx <= x2 / ChunkSize; cx++)
+                    {
+                        MarkDirtyChunk(cx, cy);
+                    }
                 }
             }
         }
 
+        // Callers must hold _dirtyLock.
         private void MarkDirtyChunk(int chunkX, int chunkY)
         {
             int idx = GetChunkIndex(chunkX, chunkY);
@@ -106,28 +123,31 @@ namespace Perpetuum.Zones.Terrains
         /// </summary>
         public int RecomputeDirty(AltitudeLayer altitudeLayer, ILayer<BlockingInfo> blockingLayer = null)
         {
-            if (_dirtyCount == 0)
-                return 0;
-
-            int recomputed = 0;
-            for (int cy = 0; cy < ChunksY; cy++)
+            lock (_dirtyLock)
             {
-                for (int cx = 0; cx < ChunksX; cx++)
+                if (_dirtyCount == 0)
+                    return 0;
+
+                int recomputed = 0;
+                for (int cy = 0; cy < ChunksY; cy++)
                 {
-                    int idx = GetChunkIndex(cx, cy);
-                    if (!_dirtyChunks[idx])
-                        continue;
+                    for (int cx = 0; cx < ChunksX; cx++)
+                    {
+                        int idx = GetChunkIndex(cx, cy);
+                        if (!_dirtyChunks[idx])
+                            continue;
 
-                    RecomputeChunk(cx, cy, altitudeLayer, blockingLayer);
-                    _dirtyChunks[idx] = false;
-                    _dirtyCount--;
-                    recomputed++;
+                        RecomputeChunk(cx, cy, altitudeLayer, blockingLayer);
+                        _dirtyChunks[idx] = false;
+                        _dirtyCount--;
+                        recomputed++;
+                    }
                 }
+
+                GlobalMaxHeight = ComputeGlobalMax();
+
+                return recomputed;
             }
-
-            GlobalMaxHeight = ComputeGlobalMax();
-
-            return recomputed;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -177,17 +197,20 @@ namespace Perpetuum.Zones.Terrains
 
         public void RecomputeAll(AltitudeLayer altitudeLayer, ILayer<BlockingInfo> blockingLayer = null)
         {
-            for (int cy = 0; cy < ChunksY; cy++)
+            lock (_dirtyLock)
             {
-                for (int cx = 0; cx < ChunksX; cx++)
+                for (int cy = 0; cy < ChunksY; cy++)
                 {
-                    RecomputeChunk(cx, cy, altitudeLayer, blockingLayer);
+                    for (int cx = 0; cx < ChunksX; cx++)
+                    {
+                        RecomputeChunk(cx, cy, altitudeLayer, blockingLayer);
+                    }
                 }
-            }
 
-            _dirtyChunks.SetAll(false);
-            _dirtyCount = 0;
-            GlobalMaxHeight = ComputeGlobalMax();
+                _dirtyChunks.SetAll(false);
+                _dirtyCount = 0;
+                GlobalMaxHeight = ComputeGlobalMax();
+            }
         }
 
         private float ComputeGlobalMax()

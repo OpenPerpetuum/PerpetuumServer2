@@ -14,8 +14,8 @@ using Xunit;
 namespace Perpetuum.Tests.Unit
 {
     /// <summary>
-    /// Covers the #RayPassesAboveAllCrossedChunks admin chat command: argument parsing and flag application
-    /// in AdminCommandHandlers.RayPassesAboveAllCrossedChunks. In the statics collection because it mutates
+    /// Covers the #raypass admin chat command: argument parsing and flag application
+    /// in AdminCommandHandlers.RayPass. In the statics collection because it mutates
     /// the process-wide LineOfSight.HeightfieldPrecheck flag.
     /// </summary>
     [Collection(PerpetuumStaticsCollection.Name)]
@@ -33,17 +33,17 @@ namespace Perpetuum.Tests.Unit
 
             try
             {
-                RunCommand(admin, "#RayPassesAboveAllCrossedChunks,false");
+                RunCommand(admin, "#raypass,false");
                 Assert.False(LineOfSight.HeightfieldPrecheck);
 
-                RunCommand(admin, "#RayPassesAboveAllCrossedChunks,true");
+                RunCommand(admin, "#raypass,true");
                 Assert.True(LineOfSight.HeightfieldPrecheck);
 
-                RunCommand(admin, "#RayPassesAboveAllCrossedChunks");
+                RunCommand(admin, "#raypass");
                 Assert.True(LineOfSight.HeightfieldPrecheck);
 
                 LineOfSight.HeightfieldPrecheck = false;
-                RunCommand(admin, "#RayPassesAboveAllCrossedChunks,notabool");
+                RunCommand(admin, "#raypass,notabool");
                 Assert.False(LineOfSight.HeightfieldPrecheck, "an unparseable argument must leave the flag untouched");
             }
             finally
@@ -68,11 +68,11 @@ namespace Perpetuum.Tests.Unit
             try
             {
                 LineOfSight.HeightfieldPrecheck = true;
-                router.TryParseAdminCommand(admin, "#RayPassesAboveAllCrossedChunks,false", Substitute.For<IRequest>(), channel, channelManager);
+                router.TryParseAdminCommand(admin, "#raypass,false", Substitute.For<IRequest>(), channel, channelManager);
                 Assert.True(LineOfSight.HeightfieldPrecheck, "the command must not run in an unsecured channel");
 
                 channel.SetAdmin(true);
-                router.TryParseAdminCommand(admin, "#RayPassesAboveAllCrossedChunks,false", Substitute.For<IRequest>(), channel, channelManager);
+                router.TryParseAdminCommand(admin, "#raypass,false", Substitute.For<IRequest>(), channel, channelManager);
                 Assert.False(LineOfSight.HeightfieldPrecheck);
             }
             finally
@@ -120,7 +120,7 @@ namespace Perpetuum.Tests.Unit
                 Substitute.For<ISessionManager>(),
                 false);
 
-            AdminCommandHandlers.RayPassesAboveAllCrossedChunks(data);
+            AdminCommandHandlers.RayPass(data);
         }
     }
 }

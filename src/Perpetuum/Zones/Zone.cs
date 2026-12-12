@@ -351,6 +351,23 @@ namespace Perpetuum.Zones
         private readonly ShiftedConsumerTimer _updateUnitsTimer = new ShiftedConsumerTimer(500);
         private readonly IntervalTimer _idleUpdateTimer = new IntervalTimer(1000);
 
+        /// <summary>
+        /// Hands over time accumulated while the zone was empty (throttled ticks) so the units
+        /// receive it once a player arrives. Returns TimeSpan.Zero when there is nothing to
+        /// flush. Extracted as a seam so the flush is unit-testable without a real Player.
+        /// </summary>
+        public TimeSpan FlushPendingIdleTime()
+        {
+            TimeSpan pending = _idleUpdateTimer.Elapsed;
+            if (pending <= TimeSpan.Zero)
+            {
+                return TimeSpan.Zero;
+            }
+
+            _idleUpdateTimer.Reset();
+            return pending;
+        }
+
         private Action<TimeSpan> _updateProfiler;
 
         [Conditional("DEBUG")]
@@ -382,6 +399,9 @@ namespace Perpetuum.Zones
                 _idleUpdateTimer.Update(time);
                 if (!_idleUpdateTimer.Passed)
                 {
+                    // Throttled tick: units, visibility and the profiler are all skipped by
+                    // design — this is the whole point of the throttle. Only the zone's own
+                    // background handlers keep running.
                     RiftManager?.Update(time);
                     RelicManager?.Update(time);
                     MiningLogHandler.Update(time);
@@ -391,6 +411,16 @@ namespace Perpetuum.Zones
 
                 unitTime = _idleUpdateTimer.Elapsed;
                 _idleUpdateTimer.Reset();
+            }
+            else
+            {
+                // A player arrived mid-interval: hand the time accumulated during the throttled
+                // ticks over to the units so they do not lose that fraction of a second.
+                TimeSpan flushed = FlushPendingIdleTime();
+                if (flushed > TimeSpan.Zero)
+                {
+                    unitTime = flushed + time;
+                }
             }
 
             _updateUnitsTimer.Update(time).IsPassed(ProcessUpdatedUnits);
