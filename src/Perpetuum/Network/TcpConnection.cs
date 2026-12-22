@@ -109,6 +109,9 @@ namespace Perpetuum.Network
         {
             if (!IsConnected())
             {
+                // The socket can report itself dead before anyone has torn this connection down, and
+                // nothing else will once the receive loop stops. A no-op if already disconnected.
+                Disconnect();
                 return;
             }
 
@@ -133,6 +136,9 @@ namespace Perpetuum.Network
         {
             if (!IsConnected())
             {
+                // The socket can report itself dead before anyone has torn this connection down, and
+                // nothing else will once the receive loop stops. A no-op if already disconnected.
+                Disconnect();
                 return;
             }
 
