@@ -43,6 +43,23 @@ namespace Perpetuum.Zones.Terrains
 
         public T[] RawData { get; }
 
+        // Writers hold this for the duration of the write (SetValue/SetArea/CopyFromStreamToArea);
+        // readers (e.g. the heightfield bake) hold it via WithReadLock. Events are raised after
+        // the lock is released so handlers never block the write path.
+        private readonly object _sync = new object();
+
+        /// <summary>
+        /// Runs <paramref name="action"/> under this layer's read lock. The heightfield bake uses
+        /// this so it never reads a torn mix of pre- and post-write values.
+        /// </summary>
+        public void WithReadLock(Action action)
+        {
+            lock (_sync)
+            {
+                action();
+            }
+        }
+
         public T this[int x, int y]
         {
             get => GetValue(x, y);
@@ -62,43 +79,16 @@ namespace Perpetuum.Zones.Terrains
             var areaStride = area.Width * SizeInBytes;
             var dOffset = (area.Y1 * Width + area.X1) * SizeInBytes;
 
-            var handle = GCHandle.Alloc(RawData, GCHandleType.Pinned);
-            try
-            {
-                var dest = (byte*)handle.AddrOfPinnedObject().ToPointer();
-                for (var i = 0; i < area.Height; i++)
-                {
-                    stream.CopyToPointer(dest, dOffset, areaStride);
-                    dOffset += stride;
-                }
-            }
-            finally
-            {
-                handle.Free();
-            }
-
-            OnAreaUpdated(area);
-        }
-
-        public unsafe byte[] CopyAreaToByteArray(Area area)
-        {
-            var result = new byte[area.Ground * SizeInBytes];
-
-            fixed (byte* dest = result)
+            lock (_sync)
             {
                 var handle = GCHandle.Alloc(RawData, GCHandleType.Pinned);
                 try
                 {
-                    var pSrc = (byte*)handle.AddrOfPinnedObject().ToPointer();
-                    pSrc += (area.Y1 * Width + area.X1) * SizeInBytes;
-                    var pDest = dest;
-                    var stride = Width * SizeInBytes;
-                    var areaStride = area.Width * SizeInBytes;
+                    var dest = (byte*)handle.AddrOfPinnedObject().ToPointer();
                     for (var i = 0; i < area.Height; i++)
                     {
-                        Buffer.MemoryCopy(pSrc, pDest, areaStride, areaStride);
-                        pSrc += stride;
-                        pDest += areaStride;
+                        stream.CopyToPointer(dest, dOffset, areaStride);
+                        dOffset += stride;
                     }
                 }
                 finally
@@ -107,35 +97,74 @@ namespace Perpetuum.Zones.Terrains
                 }
             }
 
-            return result;
+            OnAreaUpdated(area);
+        }
+
+        public unsafe byte[] CopyAreaToByteArray(Area area)
+        {
+            lock (_sync)
+            {
+                var result = new byte[area.Ground * SizeInBytes];
+
+                fixed (byte* dest = result)
+                {
+                    var handle = GCHandle.Alloc(RawData, GCHandleType.Pinned);
+                    try
+                    {
+                        var pSrc = (byte*)handle.AddrOfPinnedObject().ToPointer();
+                        pSrc += (area.Y1 * Width + area.X1) * SizeInBytes;
+                        var pDest = dest;
+                        var stride = Width * SizeInBytes;
+                        var areaStride = area.Width * SizeInBytes;
+                        for (var i = 0; i < area.Height; i++)
+                        {
+                            Buffer.MemoryCopy(pSrc, pDest, areaStride, areaStride);
+                            pSrc += stride;
+                            pDest += areaStride;
+                        }
+                    }
+                    finally
+                    {
+                        handle.Free();
+                    }
+                }
+
+                return result;
+            }
         }
 
         public T[] GetArea(Area area)
         {
-            var result = new T[area.Ground];
-            var sOffset = area.Y1 * Width + area.X1;
-            var dOffset = 0;
-
-            for (var i = 0; i < area.Height; i++)
+            lock (_sync)
             {
-                Array.Copy(RawData, sOffset, result, dOffset, area.Width);
-                sOffset += Width;
-                dOffset += area.Width;
-            }
+                var result = new T[area.Ground];
+                var sOffset = area.Y1 * Width + area.X1;
+                var dOffset = 0;
 
-            return result;
+                for (var i = 0; i < area.Height; i++)
+                {
+                    Array.Copy(RawData, sOffset, result, dOffset, area.Width);
+                    sOffset += Width;
+                    dOffset += area.Width;
+                }
+
+                return result;
+            }
         }
 
         public void SetArea(Area area, T[] data)
         {
-            var sOffset = 0;
-            var dOffset = area.Y1 * Width + area.X1;
-
-            for (var i = 0; i < area.Height; i++)
+            lock (_sync)
             {
-                Array.Copy(data, sOffset, RawData, dOffset, area.Width);
-                sOffset += area.Width;
-                dOffset += Width;
+                var sOffset = 0;
+                var dOffset = area.Y1 * Width + area.X1;
+
+                for (var i = 0; i < area.Height; i++)
+                {
+                    Array.Copy(data, sOffset, RawData, dOffset, area.Width);
+                    sOffset += area.Width;
+                    dOffset += Width;
+                }
             }
 
             OnAreaUpdated(area);
@@ -150,8 +179,11 @@ namespace Perpetuum.Zones.Terrains
         public void SetValue(int x, int y, T value)
         {
             Debug.Assert(x >= 0 && x < Width && y >= 0 && y < Height, "invalid position!");
-            OnUpdating(x, y, ref value);
-            RawData[y * Width + x] = value;
+            lock (_sync)
+            {
+                OnUpdating(x, y, ref value);
+                RawData[y * Width + x] = value;
+            }
             OnUpdated(x, y);
         }
 

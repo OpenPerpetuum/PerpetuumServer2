@@ -308,6 +308,58 @@ namespace Perpetuum.Tests.Unit
         }
 
         [Fact]
+        public void Recompute_chunk_never_reads_a_torn_mix_of_a_single_write()
+        {
+            // Plant growth commits via SetArea on a background thread while the zone tick thread
+            // bakes the chunk; the bake must see a complete write, never a mix of pre- and
+            // post-write tiles. Without the layer read lock this fails with high probability.
+            const int width = 64;
+            const int height = 64;
+            var rawData = new ushort[width * height];
+            var altLayer = new AltitudeLayer(rawData, width, height);
+            for (int y = 0; y < height; y++)
+            {
+                for (int x = 0; x < width; x++)
+                {
+                    altLayer[x, y] = (ushort)(100 * 32);
+                }
+            }
+
+            var metadata = new HeightfieldMetadata(width, height, chunkSize: 16);
+
+            using var writerDone = new ManualResetEventSlim(false);
+            var writer = new Thread(() =>
+            {
+                var area = new Area(0, 0, 15, 15);
+                for (int i = 0; i < 1000; i++)
+                {
+                    ushort value = (ushort)((i % 2 == 0) ? (100 * 32) : (200 * 32));
+                    var data = new ushort[16 * 16];
+                    Array.Fill(data, value);
+                    altLayer.SetArea(area, data);
+                    // Widen the torn-read window so the reader can observe the write in flight.
+                    Thread.SpinWait(100);
+                }
+                writerDone.Set();
+            });
+            writer.Start();
+
+            while (!writerDone.IsSet)
+            {
+                metadata.RecomputeChunk(0, 0, altLayer);
+                metadata.GetChunkBounds(0, 0, out float minH, out float maxH);
+                // An atomic read of a uniform chunk is a single value; a torn read is a mix.
+                Assert.Equal(minH, maxH);
+                Assert.True(minH == 100f || minH == 200f, $"unexpected chunk value {minH}");
+            }
+            writer.Join();
+
+            metadata.RecomputeChunk(0, 0, altLayer);
+            metadata.GetChunkBounds(0, 0, out float finalMin, out float finalMax);
+            Assert.Equal(finalMin, finalMax);
+        }
+
+        [Fact]
         public void Recompute_all_clears_dirty_flags()
         {
             var rawData = new ushort[64 * 64];

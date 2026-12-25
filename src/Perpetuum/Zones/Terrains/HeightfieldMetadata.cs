@@ -19,9 +19,10 @@ namespace Perpetuum.Zones.Terrains
     ///
     /// Threading: TerrainUpdateMonitor marks chunks dirty from the threads that mutate the layers
     /// (plant growth runs on a background Task; terraforming/PBS construction on their own threads),
-    /// while Zone.Update re-bakes on the zone tick thread. Both paths are serialized by an internal
-    /// lock, so the dirty set and the count never tear or lose an increment. Consumers (LineOfSight)
-    /// read the bounds lock-free from any thread, the same benign-race assumption the terrain layers
+    /// while Zone.Update re-bakes on the zone tick thread. The dirty set is serialized by an
+    /// internal lock, and the tile reads in RecomputeChunk hold both layers' read locks, so a bake
+    /// never observes a torn mix of pre- and post-write values. Consumers (LineOfSight) read the
+    /// bounds lock-free from any thread, the same benign-race assumption the terrain layers
     /// themselves already live under. While HasDirtyChunks is true, bounds may be stale in either
     /// direction and consumers must not trust them for early-outs.
     /// </summary>
@@ -237,22 +238,40 @@ namespace Perpetuum.Zones.Terrains
             float min = float.MaxValue;
             float max = float.MinValue;
 
-            for (int y = startY; y < endY; y++)
+            void ReadTiles()
             {
-                for (int x = startX; x < endX; x++)
+                for (int y = startY; y < endY; y++)
                 {
-                    float alt = (float)altitudeLayer.GetAltitudeAsDouble(x, y);
-                    float blockHeight = 0;
-                    if (blockingLayer != null)
+                    for (int x = startX; x < endX; x++)
                     {
-                        blockHeight = blockingLayer.GetValue(x, y).Height;
-                    }
+                        float alt = (float)altitudeLayer.GetAltitudeAsDouble(x, y);
+                        float blockHeight = 0;
+                        if (blockingLayer != null)
+                        {
+                            blockHeight = blockingLayer.GetValue(x, y).Height;
+                        }
 
-                    float totalHeight = alt + blockHeight;
-                    if (totalHeight < min) min = totalHeight;
-                    if (totalHeight > max) max = totalHeight;
+                        float totalHeight = alt + blockHeight;
+                        if (totalHeight < min) min = totalHeight;
+                        if (totalHeight > max) max = totalHeight;
+                    }
                 }
             }
+
+            // Read under both layers' read locks (altitude then blocking, consistent order) so a
+            // concurrent writer (plant growth, terraforming, PBS construction) cannot produce a
+            // chunk baked from a torn mix of pre- and post-write values.
+            altitudeLayer.WithReadLock(() =>
+            {
+                if (blockingLayer != null)
+                {
+                    blockingLayer.WithReadLock(ReadTiles);
+                }
+                else
+                {
+                    ReadTiles();
+                }
+            });
 
             if (min > max)
             {
