@@ -1,0 +1,946 @@
+{
+  "version": 2,
+  "sources": [
+    {
+      "id": "weapon-range-and-damage",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/weapon-range-and-damage.md",
+      "sourcePaths": [
+        "src/Perpetuum/Modules/Weapons/WeaponModule.cs",
+        "src/Perpetuum/Modules/Weapons/Damage.cs",
+        "src/Perpetuum/Modules/Weapons/WeaponAmmo.cs",
+        "src/Perpetuum/Modules/ActiveModule.cs"
+      ]
+    },
+    {
+      "id": "production-recipes",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/production-recipes.md",
+      "sourcePaths": [
+        "src/Perpetuum/Services/ProductionEngine/ProductionComponent.cs",
+        "src/Perpetuum/Services/ProductionEngine/ProductionDescription.cs",
+        "src/Perpetuum.ItemStatsExporter/Program.cs"
+      ]
+    },
+    {
+      "id": "rift-and-teleport-anomalies",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/rifts-and-teleport-anomalies.md",
+      "sourcePaths": [
+        "src/Perpetuum/Services/RiftSystem/Rift.cs",
+        "src/Perpetuum/Services/RiftSystem/RiftManager.cs",
+        "src/Perpetuum/Services/RiftSystem/ZoneRiftConfigs.cs"
+      ]
+    },
+    {
+      "id": "remote-controlled-drones-and-sentry-turrets",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/remote-controlled-drones-and-sentry-turrets.md",
+      "sourcePaths": [
+        "src/Perpetuum/Modules/RemoteControl/RemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/RemoteCommandTranslatorModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/TacticalRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/AssaultRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/SupportRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/IndustrialRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/HunterRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/EngineeringRemoteControllerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/RemoteControlledDrillerModule.cs",
+        "src/Perpetuum/Modules/RemoteControl/RemoteControlledHarvesterModule.cs",
+        "src/Perpetuum/EntityFramework/EntityDefaultOptions.cs",
+        "src/Perpetuum/Zones/RemoteControl/RemoteControlledCreature.cs",
+        "src/Perpetuum/Zones/RemoteControl/RemoteControlledUnit.cs",
+        "src/Perpetuum/Zones/RemoteControl/TurretType.cs",
+        "src/Perpetuum/Zones/RemoteControl/CombatDrone.cs",
+        "src/Perpetuum/Zones/RemoteControl/SupportDrone.cs",
+        "src/Perpetuum/Zones/RemoteControl/IndustrialDrone.cs",
+        "src/Perpetuum/Zones/RemoteControl/HunterDrone.cs",
+        "src/Perpetuum/Zones/RemoteControl/SentryTurret.cs",
+        "src/Perpetuum/Zones/NpcSystem/SmartCreature.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/ModuleActivator.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CombatDrones/CombatDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CombatDrones/AttackCombatDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CombatDrones/GuardCombatDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CombatDrones/RetreatCombatDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/IndustrialAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/IndustrialDrones/GatheringIndustrialDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/IndustrialDrones/RetreatIndustrialDroneAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/HunterDrones/HunterPatrolAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/HunterDrones/HunterApproachAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/HunterDrones/HunterSelfDestructAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/SentryTurretCombatAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/SentryTurretRetreatAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/StationaryCombatAI.cs"
+      ]
+    },
+    {
+      "id": "seasons-and-objectives",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/seasons-and-objectives.md",
+      "sourcePaths": [
+        "src/Perpetuum/Services/Seasons/SeasonService.cs",
+        "src/Perpetuum/Services/Seasons/SeasonScoringMode.cs",
+        "src/Perpetuum/Services/Seasons/SeasonActivityType.cs",
+        "src/Perpetuum/Services/Seasons/SeasonModels.cs",
+        "src/Perpetuum/Services/Seasons/SparkySeasonKnowledgeSnapshotBuilder.cs",
+        "src/Perpetuum/Services/Sparky/SparkyLiveKnowledgeModels.cs",
+        "src/Perpetuum.ItemStatsExporter/SparkyLiveKnowledgeModels.cs",
+        "src/Perpetuum.ItemStatsExporter/SparkyLiveKnowledgePassageBuilder.cs"
+      ]
+    },
+    {
+      "id": "npc-combat-behavior",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/npc-combat-behavior.md",
+      "sourcePaths": [
+        "src/Perpetuum/Zones/NpcSystem/SmartCreature.cs",
+        "src/Perpetuum/Zones/NpcSystem/Npc.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/AggressorAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/IdleAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CoveringAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/StationaryIdleAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/StationaryCombatAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/HomingAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/SupportAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/CombatAI.cs",
+        "src/Perpetuum/Zones/NpcSystem/AI/BodyPullThreatHelper.cs",
+        "src/Perpetuum/Zones/NpcSystem/ThreatManagement/ThreatManager.cs"
+      ]
+    },
+    {
+      "id": "artifact-and-relic-exploration",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/artifact-and-relic-exploration.md",
+      "sourcePaths": [
+        "src/Perpetuum/Zones/Artifacts/Scanners/ArtifactScanner.cs",
+        "src/Perpetuum/Zones/Artifacts/Scanners/ArtifactScannerFactory.cs",
+        "src/Perpetuum/Zones/Artifacts/Generators/PersistentArtifactGenerator.cs",
+        "src/Perpetuum/Zones/Artifacts/Generators/NonPersistentArtifactGenerator.cs",
+        "src/Perpetuum/Zones/Artifacts/ArtifactInfo.cs",
+        "src/Perpetuum/Zones/Artifacts/ArtifactLoot.cs",
+        "src/Perpetuum/Zones/Artifacts/Generators/Loot/ArtifactLootGenerator.cs",
+        "src/Perpetuum/Zones/Artifacts/Repositories/ZoneArtifactReader.cs",
+        "src/Perpetuum/Zones/Artifacts/Repositories/ZoneArtifactRepository.cs",
+        "src/Perpetuum/Zones/Scanning/Scanners/Scanner.Artifact.cs",
+        "src/Perpetuum/Zones/Scanning/Ammos/ArtifactScannerAmmo.cs",
+        "src/Perpetuum/Zones/Scanning/Ammos/GeoScannerAmmo.cs",
+        "src/Perpetuum/Services/Relics/RelicManagers/ZoneRelicManager.cs",
+        "src/Perpetuum/Services/Relics/RelicManagers/AbstractRelicManager.cs",
+        "src/Perpetuum/Services/Relics/RelicManagers/OutpostRelicManager.cs",
+        "src/Perpetuum/Services/Relics/RelicZoneConfig.cs",
+        "src/Perpetuum/Services/Relics/RelicSpawnInfo.cs",
+        "src/Perpetuum/Services/Relics/RelicInfo.cs",
+        "src/Perpetuum/Services/Relics/RelicLoot.cs",
+        "src/Perpetuum/Services/Relics/Relics/AbstractRelic.cs",
+        "src/Perpetuum/Services/Relics/Relics/SAPRelic.cs"
+      ],
+      "localizedContentPaths": {
+        "2": "docs/sparky/knowledge/artifact-and-relic-exploration.de.md",
+        "3": "docs/sparky/knowledge/artifact-and-relic-exploration.pt.md",
+        "4": "docs/sparky/knowledge/artifact-and-relic-exploration.ru.md"
+      }
+    },
+    {
+      "id": "fitting-mechanics",
+      "category": "mechanics",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/fitting-mechanics.md",
+      "sourcePaths": [
+        "src/Perpetuum/Robots/RobotComponent.cs",
+        "src/Perpetuum/Robots/Robot.cs",
+        "src/Perpetuum.RequestHandlers/Zone/Containers/ZoneChangeModule.cs",
+        "src/Perpetuum.RequestHandlers/Zone/Containers/ZoneContainerRequestHandler.cs",
+        "src/Perpetuum.RequestHandlers/Zone/Containers/EquipModule.cs",
+        "src/Perpetuum.RequestHandlers/Zone/Containers/RemoveModule.cs",
+        "src/Perpetuum.RequestHandlers/Zone/Containers/EquipAmmo.cs",
+        "src/Perpetuum.RequestHandlers/ChangeModule.cs",
+        "src/Perpetuum.RequestHandlers/ChangeAmmo.cs",
+        "src/Perpetuum/Zones/ZoneSession.cs",
+        "src/Perpetuum/Modules/ActiveModule.Ammo.cs",
+        "src/Perpetuum/Modules/ActiveModule.States.cs"
+      ]
+    },
+    {
+      "id": "lore-archer-and-weasel",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Archer and Weasel.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-background",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Background.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-corporation-restructuring",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Corporation restructuring.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-agent-hostilities-memo",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Memo Agent vs Agent hostilities.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-niani-cult-first-contact",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Niani Cult first contact.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-recruitment-drive",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Recruitment drive.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-silk-purse-sows-ear",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Silk purse sows year.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-stolen-spectators",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Stolen Spectators.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-syndicate-management-brief",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Syndicate management brief.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-francis-winkler",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "The Tragic Tale of Francis Winkler.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-theseus-files",
+      "category": "lore",
+      "contentRoot": "lore",
+      "contentPath": "Theseus Files.txt",
+      "sourcePaths": []
+    },
+    {
+      "id": "lore-community-history",
+      "category": "lore",
+      "contentRoot": "repository",
+      "contentPath": "docs/sparky/knowledge/community-history.md",
+      "sourcePaths": [],
+      "authority": "curated"
+    },
+    {
+      "id": "opwiki-faq",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/faq.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/faq.md",
+        "3": "content/pt/features/faq.md",
+        "4": "content/ru/features/faq.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-lore",
+      "category": "lore",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/lore.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/lore.md",
+        "3": "content/pt/features/lore.md",
+        "4": "content/ru/features/lore.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-combat",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/combat.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/combat.md",
+        "3": "content/pt/features/combat.md",
+        "4": "content/ru/features/combat.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-movement",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/movement.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/movement.md",
+        "3": "content/pt/features/movement.md",
+        "4": "content/ru/features/movement.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-gathering",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/gathering.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/gathering.md",
+        "3": "content/pt/features/gathering.md",
+        "4": "content/ru/features/gathering.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-missions",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/missions.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/missions.md",
+        "3": "content/pt/features/missions.md",
+        "4": "content/ru/features/missions.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-market",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/market.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/market.md",
+        "3": "content/pt/features/market.md",
+        "4": "content/ru/features/market.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-npcs",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/npcs.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/npcs.md",
+        "3": "content/pt/features/npcs.md",
+        "4": "content/ru/features/npcs.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-research",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/research.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/research.md",
+        "3": "content/pt/features/research.md",
+        "4": "content/ru/features/research.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-extensions",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/extensions.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/extensions.md",
+        "3": "content/pt/content/extensions.md",
+        "4": "content/ru/content/extensions.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-sparks",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/sparks.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/sparks.md",
+        "3": "content/pt/features/sparks.md",
+        "4": "content/ru/features/sparks.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-character",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/character.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/character.md",
+        "3": "content/pt/features/character.md",
+        "4": "content/ru/features/character.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-outposts",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/outposts.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/outposts.md",
+        "3": "content/pt/features/outposts.md",
+        "4": "content/ru/features/outposts.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-intrusion",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/intrusion.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/intrusion.md",
+        "3": "content/pt/features/intrusion.md",
+        "4": "content/ru/features/intrusion.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-groups",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/groups.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/groups.md",
+        "3": "content/pt/features/groups.md",
+        "4": "content/ru/features/groups.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-social",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/social.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/social.md",
+        "3": "content/pt/features/social.md",
+        "4": "content/ru/features/social.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-pbs",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/pbs.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/pbs.md",
+        "3": "content/pt/features/pbs.md",
+        "4": "content/ru/features/pbs.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-production",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/production.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/production.md",
+        "3": "content/pt/features/production.md",
+        "4": "content/ru/features/production.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-transport",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/transport.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/transport.md",
+        "3": "content/pt/features/transport.md",
+        "4": "content/ru/features/transport.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-probes",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/probes.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/probes.md",
+        "3": "content/pt/features/probes.md",
+        "4": "content/ru/features/probes.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-items",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/items.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/items.md",
+        "3": "content/pt/features/items.md",
+        "4": "content/ru/features/items.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-robots",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/robots.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/robots.md",
+        "3": "content/pt/features/robots.md",
+        "4": "content/ru/features/robots.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-modules",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/modules.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/modules.md",
+        "3": "content/pt/features/modules.md",
+        "4": "content/ru/features/modules.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-getting-started",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/getting-started.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/getting-started.md",
+        "3": "content/pt/features/getting-started.md",
+        "4": "content/ru/features/getting-started.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-protection",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/zones/protection.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/zones/protection.md",
+        "3": "content/pt/zones/protection.md",
+        "4": "content/ru/zones/protection.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-zone-generation",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/zones/generation.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/zones/generation.md",
+        "3": "content/pt/zones/generation.md",
+        "4": "content/ru/zones/generation.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-client-setup",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/features/client-setup.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/features/client-setup.md",
+        "3": "content/pt/features/client-setup.md",
+        "4": "content/ru/features/client-setup.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-crude",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/crude.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/crude.md",
+        "3": "content/pt/content/ores/crude.md",
+        "4": "content/ru/content/ores/crude.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-deepriton",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/deepriton.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/deepriton.md",
+        "3": "content/pt/content/ores/deepriton.md",
+        "4": "content/ru/content/ores/deepriton.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-deeptanium",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/deeptanium.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/deeptanium.md",
+        "3": "content/pt/content/ores/deeptanium.md",
+        "4": "content/ru/content/ores/deeptanium.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-dhdt",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/dhdt.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/dhdt.md",
+        "3": "content/pt/content/ores/dhdt.md",
+        "4": "content/ru/content/ores/dhdt.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-electrofruit",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/electrofruit.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/electrofruit.md",
+        "3": "content/pt/content/ores/electrofruit.md",
+        "4": "content/ru/content/ores/electrofruit.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-energymineral",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/energymineral.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/energymineral.md",
+        "3": "content/pt/content/ores/energymineral.md",
+        "4": "content/ru/content/ores/energymineral.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-epriton",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/epriton.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/epriton.md",
+        "3": "content/pt/content/ores/epriton.md",
+        "4": "content/ru/content/ores/epriton.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-fluxore",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/fluxore.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/fluxore.md",
+        "3": "content/pt/content/ores/fluxore.md",
+        "4": "content/ru/content/ores/fluxore.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-gammaterial",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/gammaterial.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/gammaterial.md",
+        "3": "content/pt/content/ores/gammaterial.md",
+        "4": "content/ru/content/ores/gammaterial.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-gravel",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/gravel.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/gravel.md",
+        "3": "content/pt/content/ores/gravel.md",
+        "4": "content/ru/content/ores/gravel.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-helioptris",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/helioptris.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/helioptris.md",
+        "3": "content/pt/content/ores/helioptris.md",
+        "4": "content/ru/content/ores/helioptris.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-imentium",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/imentium.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/imentium.md",
+        "3": "content/pt/content/ores/imentium.md",
+        "4": "content/ru/content/ores/imentium.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-liquizit",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/liquizit.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/liquizit.md",
+        "3": "content/pt/content/ores/liquizit.md",
+        "4": "content/ru/content/ores/liquizit.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-plants",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/plants.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/plants.md",
+        "3": "content/pt/content/ores/plants.md",
+        "4": "content/ru/content/ores/plants.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-prismocitae",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/prismocitae.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/prismocitae.md",
+        "3": "content/pt/content/ores/prismocitae.md",
+        "4": "content/ru/content/ores/prismocitae.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-silgium",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/silgium.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/silgium.md",
+        "3": "content/pt/content/ores/silgium.md",
+        "4": "content/ru/content/ores/silgium.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-stermonit",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/stermonit.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/stermonit.md",
+        "3": "content/pt/content/ores/stermonit.md",
+        "4": "content/ru/content/ores/stermonit.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-titan",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/titan.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/titan.md",
+        "3": "content/pt/content/ores/titan.md",
+        "4": "content/ru/content/ores/titan.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    },
+    {
+      "id": "opwiki-ore-triandlus",
+      "category": "mechanics",
+      "contentRoot": "opwiki",
+      "contentPath": "content/content/ores/triandlus.md",
+      "sourcePaths": [],
+      "localizedContentPaths": {
+        "2": "content/de/content/ores/triandlus.md",
+        "3": "content/pt/content/ores/triandlus.md",
+        "4": "content/ru/content/ores/triandlus.md"
+      },
+      "authority": "opwiki",
+      "licenseId": "Apache-2.0",
+      "attributionText": "OpenPerpetuum Wiki contributors"
+    }
+  ]
+}

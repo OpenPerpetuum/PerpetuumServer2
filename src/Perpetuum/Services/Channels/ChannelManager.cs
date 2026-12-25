@@ -5,6 +5,7 @@ using Perpetuum.Services.Channels.ChatCommands;
 using Perpetuum.Services.EventServices;
 using Perpetuum.Services.EventServices.EventMessages;
 using Perpetuum.Services.Sessions;
+using Perpetuum.Services.Sparky;
 using System.Collections.Concurrent;
 
 namespace Perpetuum.Services.Channels
@@ -22,6 +23,8 @@ namespace Perpetuum.Services.Channels
         private readonly AdminCommandRouter _adminCommand;
         private readonly GlobalConfiguration _globalConfiguration;
         private readonly EventListenerService _eventChannel;
+        private readonly SparkyRequestCoordinator _sparkyCoordinator;
+        private readonly SparkyQuestionCaptureService _questionCapture;
 
         public ChannelManager(
             ISessionManager sessionManager,
@@ -31,7 +34,9 @@ namespace Perpetuum.Services.Channels
             ChannelLoggerFactory channelLoggerFactory,
             AdminCommandRouter adminCommand,
             EventListenerService eventListener,
-            GlobalConfiguration globalConfiguration)
+            GlobalConfiguration globalConfiguration,
+            SparkyRequestCoordinator sparkyCoordinator,
+            SparkyQuestionCaptureService questionCapture)
         {
             _sessionManager = sessionManager;
             _sessionManager.SessionAdded += OnSessionAdded;
@@ -49,6 +54,8 @@ namespace Perpetuum.Services.Channels
 
             _eventChannel = eventListener;
             _globalConfiguration = globalConfiguration;
+            _sparkyCoordinator = sparkyCoordinator;
+            _questionCapture = questionCapture;
         }
 
         private void OnSessionAdded(ISession session)
@@ -308,6 +315,7 @@ namespace Perpetuum.Services.Channels
             }
             else
             {
+                _questionCapture.TryCaptureGameMessage(channel.Name, channel.DiscordId, message);
                 channel.SendMessageToAll(_sessionManager, sender, message);
 
                 if (channel.DiscordId != null)
@@ -318,6 +326,14 @@ namespace Perpetuum.Services.Channels
                             channel.DiscordId.Value,
                             sender.Nick,
                             message));
+                }
+
+                if (SparkyQuestionParser.TryExtractGameQuestion(message, out string question))
+                {
+                    _sparkyCoordinator.TrySubmitGameQuestion(
+                        channelName,
+                        sender,
+                        question);
                 }
             }
         }
@@ -356,6 +372,18 @@ namespace Perpetuum.Services.Channels
             };
             MessageBuilder builder = channel.CreateNotificationMessage(ChannelNotify.Message, data);
             channel.SendToOne(_sessionManager, recipient, builder);
+        }
+
+        public bool GameOnlyAnnouncement(string channelName, Character sender, string message)
+        {
+            if (!_channels.TryGetValue(channelName, out Channel? channel))
+            {
+                return false;
+            }
+
+            channel.Logger.LogMessage(sender, message);
+            channel.SendMessageToAll(_sessionManager, sender, message);
+            return true;
         }
 
         public void PinnedAnnouncement(string channelName, Character sender, string message, PinSlot pinSlot)
