@@ -411,6 +411,16 @@ A separate forced-close test found that `ReceiveCallback` could return before `E
 That guard is outside the scope of the keepalive change. An application-level idle timeout also
 remains open for cases where the game client stops responding while its TCP stack still answers.
 
+### Dead-socket teardown fixed, 2026-12-22
+
+`TcpConnection.Receive` and `ReceiveCallback` returned without calling `Disconnect()` when
+`Socket.Connected` was already false, ending the receive loop with no teardown: `Disconnected` never
+fired and the session stayed in `SessionManager`. Both now call `Disconnect()`, which is a no-op once
+the connection is already torn down. `Issue041DeadSocketTeardownTests` covers a peer reset and a
+receive on a dead socket over loopback; both were observed failing before the fix. This is the forced
+close case noted under the 2026-11-10 validation. It has not been confirmed as the cause of the live
+reports, and the application-level idle timeout remains open.
+
 ### The half still open
 
 Step 2 stops the session leaking and stops the `Player` being ticked forever, but it does **not** put
