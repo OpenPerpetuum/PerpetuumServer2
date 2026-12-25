@@ -663,9 +663,7 @@ internal sealed class SparkyQuestionInterpreter
         where TEnum : struct, Enum
     {
         value = null;
-        if (!root.TryGetProperty(propertyName, out JsonElement element))
-            return false;
-        if (element.ValueKind == JsonValueKind.Null)
+        if (!root.TryGetProperty(propertyName, out JsonElement element) || element.ValueKind == JsonValueKind.Null)
             return true;
         if (element.ValueKind != JsonValueKind.String ||
             !Enum.GetNames<TEnum>().Contains(element.GetString(), StringComparer.OrdinalIgnoreCase) ||

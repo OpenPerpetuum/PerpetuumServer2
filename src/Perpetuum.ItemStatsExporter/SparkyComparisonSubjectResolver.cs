@@ -145,7 +145,9 @@ internal static class SparkyComparisonSubjectResolver
         }
         else if (itemResponse.Status == "ambiguous")
         {
-            foreach (ItemStatsLookupCandidate candidate in itemResponse.Candidates)
+            // Candidates arrive sorted by name; restore the order in which the text mentions them.
+            foreach (ItemStatsLookupCandidate candidate in itemResponse.Candidates.OrderBy(candidate =>
+                         (uint)text.IndexOf(candidate.DisplayName ?? string.Empty, StringComparison.OrdinalIgnoreCase)))
             {
                 if (!string.IsNullOrWhiteSpace(candidate.DefinitionName) &&
                     !string.IsNullOrWhiteSpace(candidate.DisplayName))

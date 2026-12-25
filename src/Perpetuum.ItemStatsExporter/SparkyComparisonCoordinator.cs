@@ -91,10 +91,11 @@ internal static class SparkyComparisonCoordinator
                 "criterion_missing", []);
         }
 
-        IReadOnlyList<AnswerStat> commonStats = firstStats
-            .Where(first => secondStats.Any(second => second.FieldId == first.FieldId && UnitsMatch(first.Unit, second.Unit)))
+        // Match against both subjects, not just shared fields, so a vague phrase stays ambiguous.
+        IReadOnlyList<AnswerStat> candidates = firstStats.Concat(secondStats)
+            .DistinctBy(stat => stat.FieldId)
             .ToArray();
-        IReadOnlyList<AnswerStat> selected = MatchMetric(commonStats, request.MetricPhrase, domain);
+        IReadOnlyList<AnswerStat> selected = MatchMetric(candidates, request.MetricPhrase, domain);
         if (selected.Count == 0)
         {
             return Missing(names, "attribute_unavailable");
@@ -106,10 +107,9 @@ internal static class SparkyComparisonCoordinator
                 "attribute_ambiguous", []);
         }
 
-        AnswerStat firstStat = selected[0];
-        AnswerStat? secondStat = secondStats.FirstOrDefault(stat =>
-            stat.FieldId == firstStat.FieldId && UnitsMatch(firstStat.Unit, stat.Unit));
-        if (secondStat is null)
+        AnswerStat? firstStat = firstStats.FirstOrDefault(stat => stat.FieldId == selected[0].FieldId);
+        AnswerStat? secondStat = secondStats.FirstOrDefault(stat => stat.FieldId == selected[0].FieldId);
+        if (firstStat is null || secondStat is null || !UnitsMatch(firstStat.Unit, secondStat.Unit))
         {
             return Missing(names, "attribute_unavailable");
         }
@@ -141,12 +141,17 @@ internal static class SparkyComparisonCoordinator
             return stats.Where(stat => stat.FieldId == speedFieldId).ToArray();
         }
 
+        AnswerStat[] exact = stats.Where(stat => Normalize(stat.Label) == normalized).ToArray();
+        if (exact.Length > 0)
+        {
+            return exact;
+        }
+
         string[] words = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var matches = stats.Where(stat =>
         {
             string label = Normalize(stat.Label);
-            return string.Equals(label, normalized, StringComparison.Ordinal) ||
-                   label.Contains(normalized, StringComparison.Ordinal) ||
+            return label.Contains(normalized, StringComparison.Ordinal) ||
                    normalized.Contains(label, StringComparison.Ordinal) ||
                    words.Length >= 2 && words.All(word => label.Contains(word, StringComparison.Ordinal));
         }).ToArray();
