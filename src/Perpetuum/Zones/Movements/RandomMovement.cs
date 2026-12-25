@@ -32,7 +32,10 @@ namespace Perpetuum.Zones.Movements
             if (zone == null)
                 return;
 
-            var distanceTaken = Math.Min(unit.Speed * elapsed.TotalSeconds, 1.0);
+            // Cap at one second's worth of movement rather than a flat 1.0 tile: the idle
+            // throttle hands units the accumulated elapsed time (up to ~1s), and a flat cap
+            // would make speed > 1.0 NPCs crawl in empty zones.
+            var distanceTaken = Math.Min(unit.Speed * elapsed.TotalSeconds, unit.Speed);
 
             var nextPosition = unit.CurrentPosition.OffsetInDirection(unit.Direction, distanceTaken);
             var isInHomeRange = nextPosition.IsInRangeOf2D(_origin,_range);
